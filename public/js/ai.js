@@ -495,6 +495,17 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!data.success) throw new Error(data.message || 'gagal');
             voiceHistory.push({ role: 'assistant', content: data.message });
             speak(data.message);
+            // mode suara juga menjalankan aksi halaman (geser ke section / buka kartu project),
+            // sama seperti mode chat: model mengembalikan {action:{name,args}} dari chat.php
+            try {
+                const act = data.action || {};
+                const args = act.args || {};
+                if (act.name === 'goTo' && window.site) window.site.go(args.section);
+                else if (act.name === 'showProject' && window.site) window.site.project(args.title);
+                else if (act.name === 'setTheme' && window.site) window.site.theme(args.mode);
+            } catch (e) {
+                console.warn('Aksi halaman (mode suara) gagal:', e);
+            }
         } catch (e) {
             console.warn('Mode suara gagal:', e);
             speak('Maaf, koneksinya sedang bermasalah. Coba lagi ya.');
