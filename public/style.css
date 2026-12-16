@@ -302,7 +302,13 @@ footer { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--li
 #bot_choice_audio { border-color: hsl(var(--h) 90% 60% / .6); }
 
 /* mode suara: orb bercahaya, tanpa teks jawaban */
-#bot_orb { display: flex; flex-direction: column; align-items: center; gap: .5rem; margin-bottom: .7rem; position: relative; }
+/* orb selalu di pojok kanan bawah, tidak ikut aliran flex #bot_field */
+#bot_orb {
+  position: fixed; z-index: 61;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1.6rem, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; gap: .55rem;
+}
 #bot_orb[hidden] { display: none !important; }
 #bot_orb_btn {
   position: relative; width: 7.2rem; height: 7.2rem; border-radius: 50%;

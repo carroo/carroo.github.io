@@ -12,7 +12,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const orb = document.getElementById('bot_orb');
     const orbBtn = document.getElementById('bot_orb_btn');
     const orbStatus = document.getElementById('bot_orb_status');
-    const orbClose = document.getElementById('bot_orb_close');
 
     // Buka kolom chat (perilaku awal: tombol robot -> input + kirim + batal)
     function openChat() {
@@ -517,11 +516,17 @@ document.addEventListener('DOMContentLoaded', function() {
         botStart.classList.remove('hidden');
     }
 
+    // Satu-satunya kontrol: tap orb = mulai sesi, tap lagi = tutup sesi
     function orbTap() {
+        if (voiceMode || (orb && !orb.hidden)) {
+            exitAudio();
+            return;
+        }
         unlockAudio();
-        if (isTalking()) { stopSpeaking(); voiceMode = true; listen(); return; }
-        if (listening) { voiceMode = false; stopListening(); setOrbMode('idle'); setOrbStatus('Ketuk orb untuk bicara lagi'); return; }
+        showChoice(false);
         voiceMode = true;
+        orb.hidden = false;
+        botStart.classList.add('hidden');
         listen();
     }
 
@@ -540,7 +545,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     if (orbBtn) orbBtn.addEventListener('click', orbTap);
-    if (orbClose) orbClose.addEventListener('click', exitAudio);
 
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape' && orb && !orb.hidden) exitAudio();
