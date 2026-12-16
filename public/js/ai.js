@@ -328,6 +328,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let voiceBusy = false;
     let ttsPlayer = null;
     let idVoice = null;
+    let lastSpoken = '';
     const voiceHistory = [];
 
     function setOrbStatus(text) {
@@ -357,8 +358,11 @@ document.addEventListener('DOMContentLoaded', function() {
             ttsPlayer = new Audio();
             ttsPlayer.preload = 'auto';
             ttsPlayer.addEventListener('ended', function () {
-                if (voiceMode) listen();     // tangan bebas: selesai bicara, dengar lagi
-                else { setOrbMode('idle'); setOrbStatus('Selesai'); }
+                if (voiceMode && !document.hidden) {
+                    setTimeout(function () { if (voiceMode) listen(); }, 500);
+                } else {
+                    setOrbMode('idle');
+                }
             });
         }
         return ttsPlayer;
@@ -413,6 +417,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function speak(text) {
         const clean = speakableText(text);
+        lastSpoken = clean.toLowerCase();
         if (!clean) { if (voiceMode) listen(); return; }
         setOrbMode('speaking');
         setOrbStatus('Berbicara…');
@@ -438,17 +443,33 @@ document.addEventListener('DOMContentLoaded', function() {
         return (ttsPlayer && !ttsPlayer.paused) || (canSpeak && window.speechSynthesis.speaking);
     }
 
+    let listenTimer = null;
+
     function listen() {
         if (!SR || voiceBusy) return;
         stopSpeaking();
+        clearTimeout(listenTimer);
         try { recog = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dimulai:', e); return; }
         recog.lang = 'id-ID';
         recog.interimResults = false;
         recog.continuous = false;
         recog.maxAlternatives = 1;
+        let heard = false;
         recog.onresult = function (ev) {
             const said = String(ev.results[0][0].transcript || '').trim();
-            if (said) sendVoice(said);
+            if (said.length < 3) return;          // "uh", "hm" dan noise tidak dianggap pertanyaan
+            // jangan menanggapi gema suara jawaban sendiri dari speaker HP
+            const norm = said.toLowerCase();
+            if (lastSpoken && lastSpoken.length > 12 &&
+                (lastSpoken.includes(norm) || norm.includes(lastSpoken.slice(0, 12)))) {
+                console.warn('Dengar gema jawaban sendiri, diabaikan.');
+                setOrbMode('idle');
+                return;
+            }
+            heard = true;
+            clearTimeout(listenTimer);
+            stopListening();
+            sendVoice(said);
         };
         recog.onerror = function (ev) {
             const err = ev && ev.error;
@@ -466,11 +487,23 @@ document.addEventListener('DOMContentLoaded', function() {
                 setOrbStatus('Ketuk orb untuk bicara lagi');
             }
         };
-        recog.onend = function () { listening = false; };
+        recog.onend = function () {
+            listening = false;
+            clearTimeout(listenTimer);
+            // tidak ada suara sama sekali -> jangan terus mendengarkan noise, balik ke diam
+            if (!heard && !voiceBusy) {
+                setOrbMode('idle');
+            }
+        };
         listening = true;
         setOrbMode('listening');
         setOrbStatus('Mendengarkan…');
         try { recog.start(); } catch (e) { listening = false; }
+        // batas mendengar: 9 detik tanpa suara -> berhenti (tidak menangkap obrolan sekitar)
+        listenTimer = setTimeout(function () {
+            if (listening) stopListening();
+            setOrbMode('idle');
+        }, 7000);
     }
 
     function stopListening() {
@@ -489,6 +522,7 @@ document.addEventListener('DOMContentLoaded', function() {
         try {
             const form = new FormData();
             form.append('message', said);
+            form.append('mode', 'voice');          // jawaban 2 kalimat: LLM + TTS lebih cepat
             if (voiceHistory.length > 1) form.append('history', JSON.stringify(voiceHistory.slice(-8)));
             const res = await fetch(CHAT_URL, { method: 'POST', body: form });
             const data = await res.json();
