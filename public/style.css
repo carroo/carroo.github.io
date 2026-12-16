@@ -268,6 +268,70 @@ footer { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--li
 .pop { position: fixed; z-index: 150; pointer-events: none; font-size: 2.4rem; line-height: 1; translate: -50% -50%; animation: pop .9s ease-out forwards; }
 @keyframes pop { from { transform: scale(.3); } to { transform: translateY(-70px) scale(1.2); opacity: 0; } }
 
+#bot_field { z-index: 60; pointer-events: none; }
+#bot_field > *, #bot_field button, #bot_field input { pointer-events: auto; }
+#bot_input { background: var(--surface); color: var(--ink); border-color: var(--acc); font-size: 16px; } /* 16px avoids the iOS Safari focus zoom on a 14px field */
+#bot_input::placeholder { color: var(--mute); }
+
+@media (max-width: 800px) {
+  #hamburger { display: block; }
+  nav { display: none; position: absolute; top: 100%; right: 1.25rem; flex-direction: column; min-width: 180px; padding: .5rem; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
+  nav.open { display: flex; }
+  .hero { grid-template-columns: 1fr; gap: 2.2rem; }
+  .photo { order: -1; width: min(190px, 46vw); }
+  .tagline br { display: none; }
+  .grid2, .split, .contact-grid, .pf { grid-template-columns: 1fr; }
+  .grid2, .contact-grid { gap: .4rem; }
+  .split { gap: 1rem; }
+  .pf { gap: .8rem; }
+  .card { padding: .5rem .8rem; }
+  .card h4 { font-size: .9rem; margin: .1rem 0; }
+  .card .desc { font-size: .78rem; }
+  .h3 { margin-top: .5rem; }
+  .intro { margin-bottom: .6rem; font-size: .88rem; }
+  .stat { min-width: 0; flex: 1; }
+  .pf-num { font-size: 1.9rem; }
+  .pf h3 { font-size: 1.1rem; }
+  .pf p { font-size: .88rem; margin: .3rem 0 .5rem; }
+  .pf li { font-size: .82rem; }
+  .chips { margin: .6rem 0; }
+  .ico { width: 38px; height: 38px; }
+  .ico svg { width: 18px; height: 18px; }
+  footer { margin-top: .9rem; padding-top: .8rem; }
+}
+
+@media (max-width: 620px) {
+  /* --- phone: the projects panel has to live between the fixed header (64px) and the fixed HUD,
+     and a full project card never fits in that band on a small phone. So the panel becomes a
+     column that is capped to the viewport (eyebrow and the ‹ 01/11 › row always visible), the card
+     area scrolls when it is taller than the cap, and the screenshots are SCALED, never cropped -
+     `min(86%, 29vh)` keeps the whole shot in view and grows with a taller phone. Hiding the HUD's
+     counter + label is what stops it from printing over the deck row: each panel already shows its
+     own "07 // PROJECT" eyebrow. `align-content: start` kills the hole that the stacked cards'
+     stretched grid rows used to open between a screenshot and its text. */
+  #hud > span { display: none; }
+  #projects { display: flex; flex-direction: column; max-height: calc(100vh - 8rem); }
+  #projects > .tag { flex: none; }
+  #deck { flex: 1 1 auto; min-height: 0; overflow-y: auto; touch-action: pan-y; scrollbar-width: none; }
+  #deck::-webkit-scrollbar { width: 0; height: 0; }
+  .deck-nav { flex: none; margin: .35rem 0 0; }
+  .deck .pf { align-content: start; }
+  .pf { gap: .45rem; }
+  .pf img { display: block; width: min(86%, 29vh); margin-inline: auto; }
+  .pf-num { font-size: 1.5rem; }
+  .pf-head { gap: .5rem; }
+  .pf h3 { font-size: .98rem; }
+  .pf p { font-size: .78rem; line-height: 1.38; margin: .2rem 0 .35rem; }
+  .pf li { font-size: .75rem; line-height: 1.35; }
+  .chips { margin: .4rem 0; gap: .25rem; }
+  .chips span { font-size: .58rem; padding: .1rem .4rem; }
+  .btn.sm { padding: .3rem .6rem; font-size: .75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; }
+}
+
 /* ---------- Carroo AI: pilihan Audio/Chat + orb mode suara ---------- */
 #bot_field { z-index: 60; pointer-events: none; }
 #bot_field > *, #bot_field button, #bot_field input { pointer-events: auto; }
@@ -371,37 +435,3 @@ footer { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--li
 @keyframes aiGlow { 0%, 100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.15); opacity: 1; } }
 @keyframes aiRing { 0% { transform: scale(1); opacity: .5; } 100% { transform: scale(1.45); opacity: 0; } }
 @keyframes aiBar { 0%, 100% { height: .26rem; } 50% { height: .78rem; } }
-
-@media (prefers-reduced-motion: reduce) { .ai-orb-glow, .ai-orb-rings i, .ai-orb-bars i { animation: none; } }
-
-@media (max-width: 620px) {
-  /* --- phone: the projects panel has to live between the fixed header (64px) and the fixed HUD,
-     and a full project card never fits in that band on a small phone. So the panel becomes a
-     column that is capped to the viewport (eyebrow and the ‹ 01/11 › row always visible), the card
-     area scrolls when it is taller than the cap, and the screenshots are SCALED, never cropped -
-     `min(86%, 29vh)` keeps the whole shot in view and grows with a taller phone. Hiding the HUD's
-     counter + label is what stops it from printing over the deck row: each panel already shows its
-     own "07 // PROJECT" eyebrow. `align-content: start` kills the hole that the stacked cards'
-     stretched grid rows used to open between a screenshot and its text. */
-  #hud > span { display: none; }
-  #projects { display: flex; flex-direction: column; max-height: calc(100vh - 8rem); }
-  #projects > .tag { flex: none; }
-  #deck { flex: 1 1 auto; min-height: 0; overflow-y: auto; touch-action: pan-y; scrollbar-width: none; }
-  #deck::-webkit-scrollbar { width: 0; height: 0; }
-  .deck-nav { flex: none; margin: .35rem 0 0; }
-  .deck .pf { align-content: start; }
-  .pf { gap: .45rem; }
-  .pf img { display: block; width: min(86%, 29vh); margin-inline: auto; }
-  .pf-num { font-size: 1.5rem; }
-  .pf-head { gap: .5rem; }
-  .pf h3 { font-size: .98rem; }
-  .pf p { font-size: .78rem; line-height: 1.38; margin: .2rem 0 .35rem; }
-  .pf li { font-size: .75rem; line-height: 1.35; }
-  .chips { margin: .4rem 0; gap: .25rem; }
-  .chips span { font-size: .58rem; padding: .1rem .4rem; }
-  .btn.sm { padding: .3rem .6rem; font-size: .75rem; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; }
-}

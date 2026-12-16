@@ -334,11 +334,22 @@ document.addEventListener('DOMContentLoaded', function() {
         if (orbStatus) orbStatus.textContent = text;
     }
 
+    const ORB_LABEL = {
+        idle: 'Mode suara — ketuk untuk bicara',
+        listening: 'Mendengarkan — ketuk untuk menutup',
+        thinking: 'Mencari jawaban',
+        speaking: 'Menjawab — ketuk untuk menutup',
+    };
+
     function setOrbMode(mode) {            // 'idle' | 'listening' | 'thinking' | 'speaking'
         if (!orb) return;
         orb.classList.toggle('listening', mode === 'listening');
         orb.classList.toggle('thinking', mode === 'thinking');
         orb.classList.toggle('speaking', mode === 'speaking');
+        if (orbBtn) {
+            orbBtn.setAttribute('aria-label', ORB_LABEL[mode] || ORB_LABEL.idle);
+            orbBtn.setAttribute('title', ORB_LABEL[mode] || ORB_LABEL.idle);
+        }
     }
 
     function player() {
