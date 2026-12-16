@@ -9,8 +9,16 @@
 // Safari iOS hanya mengizinkan audio.play() yang sinkron dengan gesture: satu elemen
 // audio dipakai ulang dan di-"unlock" (silent WAV) di dalam tap user.
 document.addEventListener('DOMContentLoaded', function () {
+    const field = document.getElementById('bot_field');
     const panel = document.getElementById('bot_panel');
     const launcher = document.getElementById('bot_start');
+    const choiceWrap = document.getElementById('bot_choice');
+    const choiceChat = document.getElementById('bot_choice_chat');
+    const choiceAudio = document.getElementById('bot_choice_audio');
+    const orb = document.getElementById('bot_orb');
+    const orbBtn = document.getElementById('bot_orb_btn');
+    const orbStatus = document.getElementById('bot_orb_status');
+    const orbClose = document.getElementById('bot_orb_close');
     const closeBtn = document.getElementById('bot_close');
     const input = document.getElementById('bot_input');
     const sendBtn = document.getElementById('bot_send');
@@ -41,9 +49,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // ---------------------------------------------------------------- tampilan
     function setStatus(text, live) {
-        if (!statusEl) return;
-        statusEl.textContent = text;
-        statusEl.classList.toggle('live', !!live);
+        if (statusEl) {
+            statusEl.textContent = text;
+            statusEl.classList.toggle('live', !!live);
+        }
+        if (orbStatus) orbStatus.textContent = text;
+    }
+
+    function setMode(mode) {          // 'idle' | 'listening' | 'speaking' | 'thinking'
+        if (!orb) return;
+        orb.classList.toggle('listening', mode === 'listening');
+        orb.classList.toggle('speaking', mode === 'speaking');
+        orb.classList.toggle('thinking', mode === 'thinking');
     }
 
     function scrollDown() {
@@ -177,8 +194,11 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function setTtsIdle() {
-        if (voiceMode) setStatus(listening ? 'Mendengarkan…' : 'Tekan 🎤 untuk bicara', listening);
-        else if (!busy) setStatus('Siap membantu', false);
+        if (voiceMode) {
+            setStatus(listening ? 'Mendengarkan…' : 'Tekan untuk bicara lagi', listening);
+            setMode(listening ? 'listening' : 'idle');
+        }
+        else if (!busy) { setStatus('Siap membantu', false); setMode('idle'); }
     }
 
     function stopSpeaking() {
@@ -207,6 +227,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const clean = speakableText(text);
         if (!clean) return;
         setStatus('Berbicara…', true);
+        setMode('speaking');
         const a = player();
         try { a.pause(); } catch (e) { /* ignore */ }
         a.src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
@@ -227,7 +248,7 @@ document.addEventListener('DOMContentLoaded', function () {
             micBtn.classList.toggle('listening', on);
             micBtn.setAttribute('aria-label', on ? 'Berhenti bicara' : 'Bicara ke asisten');
         }
-        if (on) setStatus('Mendengarkan…', true);
+        if (on) { setStatus('Mendengarkan…', true); setMode('listening'); }
     }
 
     function listen() {
@@ -297,6 +318,7 @@ document.addEventListener('DOMContentLoaded', function () {
         history.push({ role: 'user', content: message });
         const typing = addTyping();
         setStatus('Mencari jawaban…', true);
+        setMode('thinking');
 
         try {
             const data = await askCarroo(message);
@@ -323,11 +345,62 @@ document.addEventListener('DOMContentLoaded', function () {
             else setStatus('Koneksi bermasalah', false);
         } finally {
             busy = false;
-            try { input.focus({ preventScroll: true }); } catch (e) { /* iOS lama */ }
+            if (!panel.hidden) {
+                try { input.focus({ preventScroll: true }); } catch (e) { /* iOS lama */ }
+            }
         }
     }
 
     // ---------------------------------------------------------------- buka / tutup
+    function isTalking() {
+        return (ttsPlayer && !ttsPlayer.paused) || (canSpeak && window.speechSynthesis.speaking);
+    }
+
+    // ---- mode suara: orb bercahaya, tanpa teks -----------------------------
+    function enterAudio() {
+        unlockAudio();
+        field.classList.remove('open');
+        if (!SR) { openPanel(); return; }     // tanpa mikrofon, langsung ke chat
+        voiceMode = true;
+        launcher.hidden = true;
+        if (choiceWrap) choiceWrap.hidden = true;
+        orb.hidden = false;
+        setMode('listening');
+        setStatus('Mendengarkan…', true);
+        setTimeout(listen, 120);
+    }
+
+    function exitAudio() {
+        voiceMode = false;
+        stopListening();
+        stopSpeaking();
+        setMode('idle');
+        orb.hidden = true;
+        launcher.hidden = false;
+        if (choiceWrap) choiceWrap.hidden = false;
+        field.classList.remove('open');
+        setStatus('Siap membantu', false);
+    }
+
+    function orbTap() {
+        unlockAudio();
+        if (isTalking()) {            // sedang menjawab: potong, lalu dengar lagi
+            stopSpeaking();
+            voiceMode = true;
+            listen();
+            return;
+        }
+        if (listening) {               // sedang mendengar: berhenti
+            voiceMode = false;
+            stopListening();
+            setMode('idle');
+            setStatus('Tekan untuk bicara lagi', false);
+            return;
+        }
+        voiceMode = true;
+        listen();
+    }
+
     function openPanel() {
         panel.hidden = false;
         launcher.hidden = true;
@@ -347,9 +420,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     launcher.addEventListener('click', function () {
-        unlockAudio();          // gesture pertama: izinkan audio diputar nanti
-        openPanel();
+        unlockAudio();                       // gesture pertama: izinkan audio diputar nanti
+        field.classList.toggle('open');      // tap membuka dua pilihan (desktop juga saat hover)
     });
+
+    if (choiceChat) {
+        choiceChat.addEventListener('click', function () {
+            unlockAudio();
+            field.classList.remove('open');
+            openPanel();
+        });
+    }
+    if (choiceAudio) choiceAudio.addEventListener('click', enterAudio);
+    if (orbBtn) orbBtn.addEventListener('click', orbTap);
+    if (orbClose) orbClose.addEventListener('click', exitAudio);
     if (closeBtn) closeBtn.addEventListener('click', closePanel);
     sendBtn.addEventListener('click', function () { unlockAudio(); sendMessage(); });
 
@@ -378,6 +462,8 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && !panel.hidden) closePanel();
+        if (e.key !== 'Escape') return;
+        if (!panel.hidden) closePanel();
+        else if (orb && !orb.hidden) exitAudio();
     });
 });

@@ -129,7 +129,7 @@
 
 
 
-  <link rel="stylesheet" href="style.css?v=20261217g" />
+  <link rel="stylesheet" href="style.css?v=20261219" />
   <!-- flags for CSS before first paint: .js = scripts run, .motion = animations allowed -->
   <script>
     (function (d) {
@@ -308,13 +308,36 @@
     <button id="stopButton" type="button">stop</button>
   </div>
 
-  <!-- Carroo AI: panel percakapan + mode suara (markup dan id dipakai js/ai.js) -->
+  <!-- Carroo AI: tombol tunggal -> pilih Audio / Chat (id dipakai js/ai.js) -->
   <div id="bot_field">
-    <button id="bot_start" type="button" aria-label="Buka Carroo AI">
-      <span class="ai-fab-dot"></span>
-      <span>Tanya Carroo AI</span>
+
+    <!-- dua pilihan, muncul saat hover (desktop) atau tap tombol (mobile) -->
+    <div id="bot_choice" aria-hidden="true">
+      <button type="button" id="bot_choice_audio" class="ai-choice">
+        <span class="ai-choice-ico">🎧</span><span>Audio</span>
+      </button>
+      <button type="button" id="bot_choice_chat" class="ai-choice">
+        <span class="ai-choice-ico">💬</span><span>Chat</span>
+      </button>
+    </div>
+
+    <!-- tombol utama -->
+    <button id="bot_start" type="button" aria-label="Tanya Carroo AI" title="Tanya Carroo AI">
+      <span aria-hidden="true">🤖</span>
     </button>
 
+    <!-- mode suara: tombol berubah jadi orb yang bercahaya & bergerak -->
+    <div id="bot_orb" hidden>
+      <button type="button" id="bot_orb_btn" aria-label="Mode suara Carroo AI">
+        <span class="ai-orb-glow" aria-hidden="true"></span>
+        <span class="ai-orb-rings" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="ai-orb-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      </button>
+      <span id="bot_orb_status">Mendengarkan…</span>
+      <button type="button" id="bot_orb_close" aria-label="Tutup mode suara">✕</button>
+    </div>
+
+    <!-- mode chat: panel percakapan -->
     <section id="bot_panel" aria-label="Carroo AI" hidden>
       <div class="ai-head">
         <span class="ai-ava" aria-hidden="true">🤖</span>
@@ -353,7 +376,7 @@
 
   <script src="js/data.js?v=20261116-4"></script>
   <script src="js/app.js?v=20261117"></script>
-  <script src="js/ai.js?v=20261219"></script>
+  <script src="js/ai.js?v=20261222"></script>
 </body>
 
 </html>
