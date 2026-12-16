@@ -13,10 +13,10 @@ document.addEventListener('DOMContentLoaded', function() {
     // memakai voice Indonesia bawaan sistem. Bila browser tak mendukung, tombol
     // disembunyikan dan widget tetap berjalan seperti biasa.
     const canSpeak = 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
-    const isIOS = /iP(hone|ad|od)/.test(navigator.platform || '') ||
-        (navigator.userAgent.includes('Mac') && 'ontouchend' in document);
+    const TTS_URL = 'https://carroo.my.id/public/tts.php';
     let lastBotText = '';
     let idVoice = null;
+    let ttsAudio = null;      // <audio> (Qwen TTS dari server) yang sedang diputar
 
     function pickVoice() {
         if (!canSpeak) return null;
@@ -42,18 +42,25 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function stopSpeaking() {
-        if (!canSpeak) return;
-        window.speechSynthesis.cancel();
+        if (ttsAudio) {
+            try { ttsAudio.pause(); } catch (e) { /* sudah berhenti */ }
+            try { if (ttsAudio.dataset.objectUrl) URL.revokeObjectURL(ttsAudio.dataset.objectUrl); } catch (e) { /* ignore */ }
+            ttsAudio = null;
+        }
+        if (canSpeak) window.speechSynthesis.cancel();
         if (botTts) {
-            botTts.textContent = '🔊';
+            botTts.textContent = '\ud83d\udd0a';
             botTts.title = 'Bacakan jawaban terakhir';
         }
     }
 
-    function speak(text) {
+    function isSpeaking() {
+        return (ttsAudio && !ttsAudio.paused) || (canSpeak && window.speechSynthesis.speaking);
+    }
+
+    // Cadangan bila endpoint suara tidak tersedia: pakai voice Indonesia di perangkat.
+    function speakOnDevice(clean) {
         if (!canSpeak) return;
-        const clean = speakableText(text);
-        if (!clean) return;
         window.speechSynthesis.cancel();
         const voice = pickVoice();
         const u = new window.SpeechSynthesisUtterance(clean);
@@ -65,14 +72,47 @@ document.addEventListener('DOMContentLoaded', function() {
         u.onerror = stopSpeaking;
         window.speechSynthesis.speak(u);
         if (botTts) {
-            botTts.textContent = '⏹';
+            botTts.textContent = '\u23f9';
             botTts.title = 'Hentikan';
+        }
+    }
+
+    // Suara dari server: Qwen-Audio TTS Flash (voice Indonesia "embun") lewat
+    // public/tts.php, jadi suaranya sama di semua perangkat. Elemen audio dibuat dan
+    // di-play SINKRON di dalam gesture tap — Safari memblokir play() sesudah await,
+    // jadi teks dikirim sebagai query string (?text=…), bukan lewat fetch + blob.
+    function speak(text) {
+        const clean = speakableText(text);
+        if (!clean) return;
+        stopSpeaking();
+        const src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
+        const audio = new Audio(src);
+        ttsAudio = audio;
+        audio.onended = stopSpeaking;
+        audio.onplaying = () => {
+            if (botTts) {
+                botTts.textContent = '\u23f9';
+                botTts.title = 'Hentikan';
+            }
+        };
+        audio.onerror = () => { stopSpeaking(); speakOnDevice(clean); };
+        const playing = audio.play();
+        if (playing && typeof playing.catch === 'function') {
+            playing.catch((e) => {
+                console.warn('TTS server tidak bisa diputar:', e && e.name);
+                stopSpeaking();
+                speakOnDevice(clean);   // cadangan: voice Indonesia di perangkat
+            });
+        }
+        if (botTts) {
+            botTts.textContent = '\u23f3';
+            botTts.title = 'Menyiapkan suara...';
         }
     }
 
     function showTts(on) {
         if (!botTts) return;
-        const visible = !!on && canSpeak && !!lastBotText;
+        const visible = !!on && !!lastBotText;
         botTts.classList.toggle('hidden', !visible);
         botTts.classList.toggle('flex', visible);
         botTts.classList.toggle('opacity-0', !visible);
@@ -157,7 +197,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Tombol bacakan: sekali klik baca jawaban bot terakhir, klik lagi berhenti
     if (botTts) {
         botTts.addEventListener('click', function() {
-            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            if (isSpeaking()) {
                 stopSpeaking();
                 return;
             }
