@@ -452,63 +452,89 @@ document.addEventListener('DOMContentLoaded', function() {
     let listenTimer = null;
 
     let heardOnce = false;
-    let retryCount = 0;
-    let timedOut = false;
+    let lastInterim = '';
+    let submitted = false;
 
-    // Satu instance per giliran, dibuat di dalam gesture tap (iOS lebih patuh).
+    // Satu instance per giliran, dibuat & dijalankan di dalam gesture tap (syarat iOS).
+    // interimResults=true supaya kalimat panjang tidak hilang kalau sesi diputus;
+    // berhenti hanya setelah 3 detik tanpa suara baru (bukan penggal waktu tetap).
     function buildRecog() {
         if (!SR) return null;
         let r;
         try { r = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dibuat:', e); return null; }
         r.lang = 'id-ID';
-        r.interimResults = false;
-        r.continuous = false;
+        r.interimResults = true;
+        r.continuous = true;
         r.maxAlternatives = 1;
 
         r.onresult = function (ev) {
-            const alt = ev.results && ev.results[0] && ev.results[0][0];
-            const said = String((alt && alt.transcript) || '').trim();
-            if (said.length < 3) return;              // "uh", "hm" bukan pertanyaan
-            const norm = said.toLowerCase();
-            if (lastSpoken && lastSpoken.length > 12 &&
-                (lastSpoken.includes(norm) || norm.includes(lastSpoken.slice(0, 12)))) {
-                return;                               // gema jawaban sendiri
+            let finalText = '';
+            let partial = '';
+            for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
+                const res = ev.results[i];
+                const txt = String((res[0] && res[0].transcript) || '').trim();
+                if (!txt) continue;
+                if (res.isFinal) finalText += ' ' + txt; else partial += ' ' + txt;
             }
-            heardOnce = true;
-            listening = false;
-            clearTimeout(listenTimer);
-            try { r.stop(); } catch (e) { /* ignore */ }
-            sendVoice(said);
+            const heard = (finalText || partial || lastInterim).trim();
+            if (heard.length >= 3) {
+                lastInterim = heard;      // simpan; dipakai kalau final tidak pernah datang
+                bumpSilence();            // ada suara -> ulur batas diam
+            }
+            if (finalText.trim().length >= 3) {
+                submitVoice(finalText.trim());
+            }
         };
 
         r.onerror = function (ev) {
             const err = ev && ev.error;
             console.warn('Mikrofon:', err);
-            listening = false;
             clearTimeout(listenTimer);
             if (err === 'not-allowed' || err === 'service-not-allowed') {
                 voiceMode = false;
-                setOrbMode('done');
+                giveUp();
                 return;
             }
-            if (!heardOnce) giveUp();
+            // 'no-speech'/'aborted' -> pakai transkrip sementara kalau ada
+            if (!submitted && lastInterim.length >= 4) submitVoice(lastInterim);
+            else if (!submitted) giveUp();
         };
 
         r.onend = function () {
             listening = false;
             clearTimeout(listenTimer);
-            if (heardOnce || voiceBusy || timedOut) return;
-            // iOS memutus sesi tanpa hasil: biar user tap lagi (gesture baru)
-            giveUp();
+            if (submitted || voiceBusy) return;
+            if (lastInterim.length >= 4) submitVoice(lastInterim);   // sisa ucapan tetap diproses
+            else giveUp();
         };
 
         return r;
     }
 
-    // Tidak ada retry lewat setTimeout: Safari menganggap start() di luar gesture
-    // sebagai pelanggaran izin, jadi percobaan ulang harus tetap di dalam tap user.
     function giveUp() {
+        listening = false;
         setOrbMode('done');
+    }
+
+    // diam 3 detik -> anggap selesai bicara; batas total 45 detik
+    function bumpSilence() {
+        clearTimeout(listenTimer);
+        listenTimer = setTimeout(function () {
+            if (submitted || !listening) return;
+            try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
+            if (!submitted && lastInterim.length >= 4) submitVoice(lastInterim);
+            else giveUp();
+        }, 3000);
+    }
+
+    function submitVoice(text) {
+        if (submitted) return;
+        submitted = true;
+        heardOnce = true;
+        listening = false;
+        clearTimeout(listenTimer);
+        try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
+        sendVoice(text);
     }
 
     function startRecog() {
@@ -516,7 +542,6 @@ document.addEventListener('DOMContentLoaded', function() {
         recog = buildRecog();
         if (!recog) { giveUp(); return; }
         setOrbMode('listening');
-        // dua percobaan, keduanya sinkron di dalam gesture yang sama (syarat iOS)
         let started = false;
         try {
             recog.start();
@@ -527,22 +552,24 @@ document.addEventListener('DOMContentLoaded', function() {
                 console.warn('start() kedua gagal:', err && err.name);
             }
         }
-        if (!started) { listening = false; giveUp(); return; }
+        if (!started) { giveUp(); return; }
         listening = true;
-        listenTimer = setTimeout(function () {
-            timedOut = true;
-            if (listening) { try { recog.stop(); } catch (err) { /* ignore */ } }
-            setOrbMode('done');
-        }, 9000);
+        bumpSilence();                       // mulai hitung diam; tiap suara mengulang hitungan
+        setTimeout(function () {             // pengaman total
+            if (listening && !submitted) {
+                try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
+                if (lastInterim.length >= 4) submitVoice(lastInterim); else giveUp();
+            }
+        }, 45000);
     }
 
     function listen(force) {
         if (!SR) return;
-        if (voiceBusy && !force) return;      // tap user tidak boleh diblokir request yang macet
+        if (voiceBusy && !force) return;
         stopSpeaking();
+        submitted = false;
         heardOnce = false;
-        retryCount = 0;
-        timedOut = false;
+        lastInterim = '';
         startRecog();
     }
 
