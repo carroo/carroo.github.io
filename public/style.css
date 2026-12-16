@@ -396,6 +396,13 @@ footer { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--li
   background: radial-gradient(circle at 34% 28%, hsl(45 100% 68%), hsl(28 95% 50%));
   box-shadow: 0 0 0 2px hsl(38 100% 60% / .35), 0 0 22px hsl(38 100% 58% / .6);
 }
+#bot_orb.done #bot_orb_btn {
+  background: radial-gradient(circle at 34% 28%, hsl(210 9% 60%), hsl(216 12% 34%));
+  box-shadow: 0 0 0 2px hsl(210 10% 60% / .22), 0 0 10px hsl(210 12% 50% / .22);
+}
+#bot_orb.done .ai-orb-glow { display: none; }
+#bot_orb.done .ai-orb-rings i { animation: none; opacity: .18; }
+#bot_orb.done .ai-orb-bars i { animation: none; height: .26rem; opacity: .55; }
 #bot_orb.speaking #bot_orb_btn {
   background: radial-gradient(circle at 34% 28%, hsl(150 85% 62%), hsl(160 90% 38%));
   box-shadow: 0 0 0 2px hsl(152 85% 55% / .35), 0 0 22px hsl(152 90% 48% / .6);

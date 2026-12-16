@@ -330,6 +330,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let idVoice = null;
     let lastSpoken = '';
     let speaking = false;
+    let listened = false;
     const voiceHistory = [];
 
     function setOrbStatus(text) {
@@ -341,6 +342,7 @@ document.addEventListener('DOMContentLoaded', function() {
         listening: 'Mendengarkan — ketuk untuk menutup',
         thinking: 'Mencari jawaban',
         speaking: 'Menjawab — ketuk untuk menutup',
+        done: 'Ketuk untuk bertanya lagi',
     };
 
     function setOrbMode(mode) {            // 'idle' | 'listening' | 'thinking' | 'speaking'
@@ -348,6 +350,7 @@ document.addEventListener('DOMContentLoaded', function() {
         orb.classList.toggle('listening', mode === 'listening');
         orb.classList.toggle('thinking', mode === 'thinking');
         orb.classList.toggle('speaking', mode === 'speaking');
+        orb.classList.toggle('done', mode === 'done');
         if (orbBtn) {
             orbBtn.setAttribute('aria-label', ORB_LABEL[mode] || ORB_LABEL.idle);
             orbBtn.setAttribute('title', ORB_LABEL[mode] || ORB_LABEL.idle);
@@ -360,9 +363,10 @@ document.addEventListener('DOMContentLoaded', function() {
             ttsPlayer.preload = 'auto';
             ttsPlayer.addEventListener('ended', function () {
                 speaking = false;
-                // tidak auto-mendengar: iOS menolak SpeechRecognition tanpa gesture baru,
-                // dan mikrofon yang menyala terus menangkap noise. Balik idle, tap = bicara lagi.
-                setOrbMode('idle');
+                voiceMode = false;
+                // tidak auto-mendengar (iOS menolak tanpa gesture baru & noise);
+                // tombol jadi abu-abu "disable": tap = bertanya lagi
+                setOrbMode('done');
             });
         }
         return ttsPlayer;
@@ -410,7 +414,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (voice) u.voice = voice;
         u.rate = 0.98;
         u.pitch = 1;
-        u.onend = function () { setOrbMode('idle'); };
+        u.onend = function () { voiceMode = false; setOrbMode('done'); };
         u.onerror = function () { setOrbMode('idle'); };
         window.speechSynthesis.speak(u);
     }
@@ -447,28 +451,26 @@ document.addEventListener('DOMContentLoaded', function() {
 
     let listenTimer = null;
 
-    function listen() {
-        if (!SR || voiceBusy) return;
-        stopSpeaking();
-        clearTimeout(listenTimer);
-        try { recog = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dimulai:', e); return; }
+    let heardOnce = false;
+
+    function ensureRecog() {
+        if (recog || !SR) return recog;
+        try { recog = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dimulai:', e); return null; }
         recog.lang = 'id-ID';
         recog.interimResults = false;
         recog.continuous = false;
         recog.maxAlternatives = 1;
-        let heard = false;
         recog.onresult = function (ev) {
             const said = String(ev.results[0][0].transcript || '').trim();
-            if (said.length < 3) return;          // "uh", "hm" dan noise tidak dianggap pertanyaan
-            // jangan menanggapi gema suara jawaban sendiri dari speaker HP
+            if (said.length < 3) return;          // "uh", "hm" bukan pertanyaan
             const norm = said.toLowerCase();
             if (lastSpoken && lastSpoken.length > 12 &&
                 (lastSpoken.includes(norm) || norm.includes(lastSpoken.slice(0, 12)))) {
-                console.warn('Dengar gema jawaban sendiri, diabaikan.');
-                setOrbMode('idle');
+                console.warn('Gema jawaban sendiri diabaikan.');
+                setOrbMode('done');
                 return;
             }
-            heard = true;
+            heardOnce = true;
             clearTimeout(listenTimer);
             stopListening();
             sendVoice(said);
@@ -477,36 +479,48 @@ document.addEventListener('DOMContentLoaded', function() {
             const err = ev && ev.error;
             console.warn('Mikrofon:', err);
             listening = false;
+            clearTimeout(listenTimer);
             if (err === 'not-allowed' || err === 'service-not-allowed') {
                 voiceMode = false;
-                setOrbMode('idle');
-                setOrbStatus('Izin mikrofon ditolak — tekan ✕');
-            } else if (err === 'no-speech') {
-                setOrbMode('idle');
-                setOrbStatus('Tidak ada suara — ketuk orb');
+                setOrbMode('done');
+                setOrbStatus('Izin mikrofon ditolak');
             } else {
-                setOrbMode('idle');
-                setOrbStatus('Ketuk orb untuk bicara lagi');
+                setOrbMode('done');
             }
         };
         recog.onend = function () {
             listening = false;
             clearTimeout(listenTimer);
-            // tidak ada suara sama sekali -> jangan terus mendengarkan noise, balik ke diam
-            if (!heard && !voiceBusy) {
-                setOrbMode('idle');
-            }
+            if (!heardOnce && !voiceBusy) setOrbMode('done');
         };
+        return recog;
+    }
+
+    function listen() {
+        if (!SR || voiceBusy) return;
+        stopSpeaking();
+        clearTimeout(listenTimer);
+        if (!ensureRecog()) return;
+        heardOnce = false;
+        listened = true;
         listening = true;
         setOrbMode('listening');
-        setOrbStatus('Mendengarkan…');
-        try { recog.start(); } catch (e) { listening = false; }
-        // batas mendengar: 9 detik tanpa suara -> berhenti (tidak menangkap obrolan sekitar)
+        try {
+            recog.start();
+        } catch (e) {
+            // Safari kadang masih menganggap sesi sebelumnya jalan: hentikan lalu coba sekali lagi
+            try { recog.stop(); } catch (_) { /* ignore */ }
+            setTimeout(function () {
+                if (!voiceMode) return;
+                try { recog.start(); } catch (err) { console.warn('Mikrofon gagal lagi:', err); setOrbMode('done'); }
+            }, 250);
+        }
         listenTimer = setTimeout(function () {
             if (listening) stopListening();
-            setOrbMode('idle');
+            setOrbMode('done');
         }, 7000);
     }
+
 
     function stopListening() {
         try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
