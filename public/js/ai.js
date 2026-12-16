@@ -318,7 +318,6 @@ document.addEventListener('DOMContentLoaded', function() {
     // Tanpa teks: orb mendengar -> kirim -> jawaban dibacakan -> mendengar lagi.
     const TTS_URL = 'https://carroo.my.id/public/tts.php';
     const CHAT_URL = 'https://carroo.my.id/public/chat.php';
-    const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
     const canSpeak = 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -326,12 +325,21 @@ document.addEventListener('DOMContentLoaded', function() {
     let listening = false;
     let voiceMode = false;
     let voiceBusy = false;
-    let ttsPlayer = null;
     let idVoice = null;
     let lastSpoken = '';
     let speaking = false;
     let listened = false;
     const voiceHistory = [];
+
+    // ---- Pemutar audio: Web Audio API, BUKAN elemen <audio> ----
+    // iOS 26/27 mengunci audio session setelah elemen <audio>/<video> diputar, sehingga
+    // SpeechRecognition berikutnya terbuka tapi TULI (WebKit bug 321436 & 326069:
+    // "SpeechRecognition only works once per tab"). Web Audio memakai jalur AVAudioEngine
+    // yang tidak merebut mikrofon, jadi giliran kedua tetap mendengar.
+    let audioCtx = null;
+    let playingSrc = null;
+    let speakSeq = 0;
+    const bufferCache = new Map();
 
     function setOrbStatus(text) {
         if (orbStatus) orbStatus.textContent = text;
@@ -357,30 +365,29 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    function player() {
-        if (!ttsPlayer) {
-            ttsPlayer = new Audio();
-            ttsPlayer.preload = 'auto';
-            ttsPlayer.addEventListener('ended', function () {
-                speaking = false;
-                voiceMode = false;
-                // tidak auto-mendengar (iOS menolak tanpa gesture baru & noise);
-                // tombol jadi abu-abu "disable": tap = bertanya lagi
-                setOrbMode('done');
-            });
+    function audioContext() {
+        if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            try { audioCtx = new AC(); } catch (e) { return null; }
         }
-        return ttsPlayer;
+        if (audioCtx.state === 'suspended') {
+            try { audioCtx.resume(); } catch (e) { /* ignore */ }
+        }
+        return audioCtx;
     }
 
-    // iOS: play() harus sinkron dengan gesture -> elemen audio di-unlock saat tap
+    // Context harus di-resume di dalam gesture; kalau tidak, iOS tetap menahan output.
     function unlockAudio() {
-        const a = player();
-        if (a.dataset.unlocked === '1') return;
+        const fresh = !audioCtx || audioCtx.state === 'suspended';
+        const c = audioContext();
+        if (!c || !fresh) return;
         try {
-            a.src = SILENT_WAV;
-            const p = a.play();
-            if (p && p.catch) p.catch(function () {});
-            a.dataset.unlocked = '1';
+            const b = c.createBuffer(1, 1, 22050);
+            const s = c.createBufferSource();
+            s.buffer = b;
+            s.connect(c.destination);
+            s.start(0);
         } catch (e) { /* biarkan */ }
     }
 
@@ -422,44 +429,100 @@ document.addEventListener('DOMContentLoaded', function() {
     function speak(text) {
         const clean = speakableText(text);
         lastSpoken = clean.toLowerCase();
-        if (!clean) { setOrbMode('idle'); return; }
+        if (!clean) { setOrbMode('done'); return; }
+        const my = ++speakSeq;
         setOrbMode('thinking');          // kuning selama audio belum benar-benar diputar
         setOrbStatus('Berbicara…');
-        const a = player();
-        try { a.pause(); } catch (e) { /* ignore */ }
-        a.src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
-        a.onplaying = function () { speaking = true; setOrbMode('speaking'); };   // hijau = suara sudah keluar
-        a.onerror = function () { speakOnDevice(clean); };
-        const started = a.play();
-        if (started && typeof started.catch === 'function') {
-            started.catch(function (e) {
-                console.warn('TTS server tidak bisa diputar:', e && e.name);
-                speakOnDevice(clean);
+
+        const c = audioContext();
+        if (!c) { speakOnDevice(clean); return; }
+        const url = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
+
+        const play = function (buf) {
+            if (my !== speakSeq) return;      // sudah ada giliran baru / sesi ditutup
+            if (playingSrc) { try { playingSrc.stop(); } catch (e) { /* ignore */ } }
+            const src = c.createBufferSource();
+            src.buffer = buf;
+            src.connect(c.destination);
+            src.onended = function () {
+                if (playingSrc !== src) return;
+                playingSrc = null;
+                speaking = false;
+                voiceMode = false;
+                // tidak auto-mendengar (iOS menolak tanpa gesture baru): abu-abu = tap untuk tanya lagi
+                setOrbMode('done');
+            };
+            playingSrc = src;
+            speaking = true;
+            setOrbMode('speaking');           // hijau = suara benar-benar mulai
+            if (c.state === 'suspended') { try { c.resume(); } catch (e) { /* ignore */ } }
+            try { src.start(0); } catch (e) { speakOnDevice(clean); }
+        };
+
+        const cached = bufferCache.get(url);
+        if (cached) { play(cached); return; }
+
+        fetch(url)
+            .then(function (res) {
+                if (!res.ok) throw new Error('tts ' + res.status);
+                return res.arrayBuffer();
+            })
+            .then(function (ab) { return c.decodeAudioData(ab); })
+            .then(function (buf) {
+                if (bufferCache.size > 8) bufferCache.clear();
+                bufferCache.set(url, buf);
+                play(buf);
+            })
+            .catch(function (e) {
+                console.warn('TTS server gagal diputar:', e && e.message);
+                if (my === speakSeq) speakOnDevice(clean);
             });
-        }
     }
 
     function stopSpeaking() {
+        speakSeq++;                          // batalkan jawaban yang masih diunduh
         speaking = false;
-        if (ttsPlayer) { try { ttsPlayer.pause(); } catch (e) { /* ignore */ } }
+        if (playingSrc) {
+            const s = playingSrc;
+            playingSrc = null;
+            try { s.onended = null; s.stop(); } catch (e) { /* ignore */ }
+        }
         if (canSpeak) window.speechSynthesis.cancel();
     }
 
     function isTalking() {
-        return speaking || (canSpeak && window.speechSynthesis.speaking);
+        return speaking || !!playingSrc || (canSpeak && window.speechSynthesis.speaking);
     }
 
     let listenTimer = null;
+    let deafTimer = null;
+    let turnSeq = 0;
+    let sawResult = false;
 
     let heardOnce = false;
     let lastInterim = '';
     let submitted = false;
+
+    // Lepas sesi mikrofon sepenuhnya: handler dicabut dulu supaya event sisa
+    // (onend/onerror yang datang terlambat) tidak menimpa giliran yang baru.
+    function killRecog() {
+        listening = false;
+        clearTimeout(listenTimer);
+        clearTimeout(deafTimer);
+        const r = recog;
+        recog = null;
+        if (!r) return;
+        r.onresult = r.onerror = r.onend = null;
+        r.onstart = r.onaudiostart = r.onspeechstart = null;
+        try { r.abort(); } catch (e) { try { r.stop(); } catch (e2) { /* ignore */ } }
+    }
 
     // Satu instance per giliran, dibuat & dijalankan di dalam gesture tap (syarat iOS).
     // interimResults=true supaya kalimat panjang tidak hilang kalau sesi diputus;
     // berhenti hanya setelah 3 detik tanpa suara baru (bukan penggal waktu tetap).
     function buildRecog() {
         if (!SR) return null;
+        const my = turnSeq;
         let r;
         try { r = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dibuat:', e); return null; }
         r.lang = 'id-ID';
@@ -468,6 +531,7 @@ document.addEventListener('DOMContentLoaded', function() {
         r.maxAlternatives = 1;
 
         r.onresult = function (ev) {
+            if (my !== turnSeq) return;              // hasil basi dari giliran sebelumnya
             let finalText = '';
             let partial = '';
             for (let i = ev.resultIndex || 0; i < ev.results.length; i++) {
@@ -478,6 +542,8 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             const heard = (finalText || partial || lastInterim).trim();
             if (heard.length >= 3) {
+                sawResult = true;
+                clearTimeout(deafTimer);              // mikrofon hidup, batalkan deteksi "tuli"
                 lastInterim = heard;      // simpan; dipakai kalau final tidak pernah datang
                 bumpSilence();            // ada suara -> ulur batas diam
             }
@@ -487,9 +553,10 @@ document.addEventListener('DOMContentLoaded', function() {
         };
 
         r.onerror = function (ev) {
+            if (my !== turnSeq) return;
             const err = ev && ev.error;
             console.warn('Mikrofon:', err);
-            clearTimeout(listenTimer);
+            clearTimeout(deafTimer);
             if (err === 'not-allowed' || err === 'service-not-allowed') {
                 voiceMode = false;
                 giveUp();
@@ -501,6 +568,7 @@ document.addEventListener('DOMContentLoaded', function() {
         };
 
         r.onend = function () {
+            if (my !== turnSeq) return;
             listening = false;
             clearTimeout(listenTimer);
             if (submitted || voiceBusy) return;
@@ -512,33 +580,34 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function giveUp() {
-        listening = false;
+        killRecog();
         setOrbMode('done');
     }
 
     // diam 3 detik -> anggap selesai bicara; batas total 45 detik
     function bumpSilence() {
+        const my = turnSeq;
         clearTimeout(listenTimer);
         listenTimer = setTimeout(function () {
-            if (submitted || !listening) return;
-            try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
-            if (!submitted && lastInterim.length >= 4) submitVoice(lastInterim);
-            else giveUp();
-        }, 3000);
+            if (my !== turnSeq || submitted || !listening) return;
+            if (lastInterim.length >= 4) submitVoice(lastInterim);
+            else { killRecog(); setOrbMode('done'); }
+        }, 3500);
     }
 
     function submitVoice(text) {
         if (submitted) return;
         submitted = true;
         heardOnce = true;
-        listening = false;
-        clearTimeout(listenTimer);
-        try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
+        killRecog();                 // sesi mikrofon ditutup SEBELUM TTS diputar
         sendVoice(text);
     }
 
     function startRecog() {
-        clearTimeout(listenTimer);
+        killRecog();                 // sesi lama dilepas sebelum sesi baru dibuat
+        turnSeq++;
+        const my = turnSeq;
+        sawResult = false;
         recog = buildRecog();
         if (!recog) { giveUp(); return; }
         setOrbMode('listening');
@@ -548,18 +617,23 @@ document.addEventListener('DOMContentLoaded', function() {
             started = true;
         } catch (e) {
             console.warn('start() pertama gagal:', e && e.name);
-            try { recog = buildRecog(); recog.start(); started = true; } catch (err) {
+            try { killRecog(); recog = buildRecog(); recog.start(); started = true; } catch (err) {
                 console.warn('start() kedua gagal:', err && err.name);
             }
         }
         if (!started) { giveUp(); return; }
         listening = true;
-        bumpSilence();                       // mulai hitung diam; tiap suara mengulang hitungan
+        // iOS 26/27 (WebKit bug 326069): sesi bisa terbuka tapi TULI — tidak ada satu pun
+        // onresult, dan onerror/onend pun tidak datang. Jangan biarkan orb biru menyala
+        // palsu: lepas mikrofon setelah 7 detik tanpa satu kata, minta tap lagi.
+        deafTimer = setTimeout(function () {
+            if (my !== turnSeq || submitted || sawResult) return;
+            console.warn('Mikrofon tuli: 7 detik tanpa hasil');
+            giveUp();
+        }, 7000);
         setTimeout(function () {             // pengaman total
-            if (listening && !submitted) {
-                try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
-                if (lastInterim.length >= 4) submitVoice(lastInterim); else giveUp();
-            }
+            if (my !== turnSeq || !listening || submitted) return;
+            if (lastInterim.length >= 4) submitVoice(lastInterim); else giveUp();
         }, 45000);
     }
 
@@ -575,8 +649,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 
     function stopListening() {
-        try { if (recog) recog.stop(); } catch (e) { /* ignore */ }
-        listening = false;
+        killRecog();
     }
 
     async function sendVoice(text) {
@@ -644,6 +717,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Satu-satunya kontrol: tap orb = mulai sesi, tap lagi = tutup sesi
     function orbTap() {
+        unlockAudio();                 // pastikan AudioContext tetap jalan (iOS suspend saat tab blur)
         if (orb && !orb.hidden) {
             // tap saat mendengar = tutup sesi; tap saat diam atau saat dia menjawab
             // = giliran bicara berikutnya (jawaban lama dipotong)
