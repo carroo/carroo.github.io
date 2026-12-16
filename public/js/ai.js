@@ -452,30 +452,36 @@ document.addEventListener('DOMContentLoaded', function() {
     let listenTimer = null;
 
     let heardOnce = false;
+    let retryCount = 0;
+    let timedOut = false;
 
-    function ensureRecog() {
-        if (recog || !SR) return recog;
-        try { recog = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dimulai:', e); return null; }
-        recog.lang = 'id-ID';
-        recog.interimResults = false;
-        recog.continuous = false;
-        recog.maxAlternatives = 1;
-        recog.onresult = function (ev) {
-            const said = String(ev.results[0][0].transcript || '').trim();
-            if (said.length < 3) return;          // "uh", "hm" bukan pertanyaan
+    // Satu instance per giliran, dibuat di dalam gesture tap (iOS lebih patuh).
+    function buildRecog() {
+        if (!SR) return null;
+        let r;
+        try { r = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dibuat:', e); return null; }
+        r.lang = 'id-ID';
+        r.interimResults = false;
+        r.continuous = false;
+        r.maxAlternatives = 1;
+
+        r.onresult = function (ev) {
+            const alt = ev.results && ev.results[0] && ev.results[0][0];
+            const said = String((alt && alt.transcript) || '').trim();
+            if (said.length < 3) return;              // "uh", "hm" bukan pertanyaan
             const norm = said.toLowerCase();
             if (lastSpoken && lastSpoken.length > 12 &&
                 (lastSpoken.includes(norm) || norm.includes(lastSpoken.slice(0, 12)))) {
-                console.warn('Gema jawaban sendiri diabaikan.');
-                setOrbMode('done');
-                return;
+                return;                               // gema jawaban sendiri
             }
             heardOnce = true;
+            listening = false;
             clearTimeout(listenTimer);
-            stopListening();
+            try { r.stop(); } catch (e) { /* ignore */ }
             sendVoice(said);
         };
-        recog.onerror = function (ev) {
+
+        r.onerror = function (ev) {
             const err = ev && ev.error;
             console.warn('Mikrofon:', err);
             listening = false;
@@ -483,42 +489,58 @@ document.addEventListener('DOMContentLoaded', function() {
             if (err === 'not-allowed' || err === 'service-not-allowed') {
                 voiceMode = false;
                 setOrbMode('done');
-                setOrbStatus('Izin mikrofon ditolak');
-            } else {
-                setOrbMode('done');
+                return;
             }
+            if (!heardOnce) retryListen();
         };
-        recog.onend = function () {
+
+        r.onend = function () {
             listening = false;
             clearTimeout(listenTimer);
-            if (!heardOnce && !voiceBusy) setOrbMode('done');
+            if (heardOnce || voiceBusy || timedOut) return;
+            // iOS kerap mengakhiri sesi di detik pertama tanpa hasil: coba sekali-dua kali
+            retryListen();
         };
-        return recog;
+
+        return r;
     }
 
-    function listen() {
-        if (!SR || voiceBusy) return;
-        stopSpeaking();
+    function retryListen() {
+        if (!voiceMode || heardOnce || timedOut || retryCount >= 2) {
+            setOrbMode('done');
+            return;
+        }
+        retryCount += 1;
+        setTimeout(function () { if (voiceMode && !heardOnce) startRecog(); }, 250);
+    }
+
+    function startRecog() {
         clearTimeout(listenTimer);
-        if (!ensureRecog()) return;
-        heardOnce = false;
-        listened = true;
+        recog = buildRecog();
+        if (!recog) { setOrbMode('done'); return; }
         listening = true;
         setOrbMode('listening');
         try {
             recog.start();
         } catch (e) {
-            // Safari kadang masih menganggap sesi sebelumnya jalan: hentikan lalu coba sekali lagi
-            try { recog.stop(); } catch (_) { /* ignore */ }
-            setTimeout(function () {
-                if (!voiceMode) return;
-                try { recog.start(); } catch (err) { console.warn('Mikrofon gagal lagi:', err); setOrbMode('done'); }
-            }, 250);
+            listening = false;
+            retryListen();
+            return;
         }
         listenTimer = setTimeout(function () {
-            if (listening) stopListening();
+            timedOut = true;
+            if (listening) { try { recog.stop(); } catch (err) { /* ignore */ } }
             setOrbMode('done');
-        }, 7000);
+        }, 9000);
+    }
+
+    function listen() {
+        if (!SR || voiceBusy) return;
+        stopSpeaking();
+        heardOnce = false;
+        retryCount = 0;
+        timedOut = false;
+        startRecog();
     }
 
 
