@@ -83,7 +83,12 @@ document.addEventListener('DOMContentLoaded', function() {
     // jadi teks dikirim sebagai query string (?text=…), bukan lewat fetch + blob.
     function speak(text) {
         const clean = speakableText(text);
-        if (!clean) return;
+        if (!clean) {
+            if (botTts) {
+                botTts.title = 'Belum ada jawaban untuk dibacakan';
+            }
+            return;
+        }
         stopSpeaking();
         const src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
         const audio = new Audio(src);
@@ -112,13 +117,16 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function showTts(on) {
         if (!botTts) return;
-        const visible = !!on && !!lastBotText;
+        // selalu tampil selama kolom chat terbuka; sebelum ada jawaban bot
+        // tombolnya diredupkan supaya jelas belum ada yang bisa dibacakan
+        const visible = !!on;
         botTts.classList.toggle('hidden', !visible);
         botTts.classList.toggle('flex', visible);
         botTts.classList.toggle('opacity-0', !visible);
         botTts.classList.toggle('scale-0', !visible);
         botTts.classList.toggle('opacity-100', visible);
         botTts.classList.toggle('scale-100', visible);
+        botTts.style.opacity = visible && !lastBotText ? '.8' : '';
     }
 
     // Show input, send, and cancel when start button is clicked
@@ -278,7 +286,10 @@ document.addEventListener('DOMContentLoaded', function() {
     // extra.draft: text for a "send on WhatsApp" link; extra.suggestions: follow-up questions
     function addBotMessage(text, extra = {}) {
         lastBotText = typeof text === 'string' ? text : '';
-        if (lastBotText) showTts(true);
+        if (lastBotText) {
+            showTts(true);
+            if (botTts) botTts.style.opacity = '';
+        }
         const messageEl = document.createElement('div');
         messageEl.className = 'flex justify-end w-full opacity-0 transition-all duration-300';
         messageEl.innerHTML = `
