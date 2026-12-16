@@ -4,7 +4,82 @@ document.addEventListener('DOMContentLoaded', function() {
     const botInput = document.getElementById('bot_input');
     const botSend = document.getElementById('bot_send');
     const botCancel = document.getElementById('bot_cancel');
+    const botTts = document.getElementById('bot_tts');
     const chatContainer = document.getElementById('chat_container');
+
+    // ---- Text to speech (Bahasa Indonesia) ----------------------------------
+    // OpenRouter menolak pemakaian model audio sebagai TTS (403 ToS), jadi suara
+    // dibuat di perangkat lewat Web Speech API: gratis, tanpa key, dan di iPhone
+    // memakai voice Indonesia bawaan sistem. Bila browser tak mendukung, tombol
+    // disembunyikan dan widget tetap berjalan seperti biasa.
+    const canSpeak = 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+    const isIOS = /iP(hone|ad|od)/.test(navigator.platform || '') ||
+        (navigator.userAgent.includes('Mac') && 'ontouchend' in document);
+    let lastBotText = '';
+    let idVoice = null;
+
+    function pickVoice() {
+        if (!canSpeak) return null;
+        const voices = window.speechSynthesis.getVoices() || [];
+        // id-ID / id_ID; kalau tidak ada, biarkan lang id-ID memilih sendiri.
+        idVoice = voices.find(v => /^id[-_]?/i.test(v.lang) && v.localService) ||
+                  voices.find(v => /^id[-_]?/i.test(v.lang)) || idVoice;
+        return idVoice;
+    }
+    if (canSpeak) {
+        pickVoice();
+        // daftar voice di iOS/Chrome baru terisi setelah event ini
+        window.speechSynthesis.addEventListener('voiceschanged', pickVoice);
+    }
+
+    function speakableText(text) {
+        return String(text)
+            .replace(/https?:\/\/\S+/g, '')                       // URL tidak dibacakan
+            .replace(/[*_`~#>|]/g, '')
+            .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/gu, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function stopSpeaking() {
+        if (!canSpeak) return;
+        window.speechSynthesis.cancel();
+        if (botTts) {
+            botTts.textContent = '🔊';
+            botTts.title = 'Bacakan jawaban terakhir';
+        }
+    }
+
+    function speak(text) {
+        if (!canSpeak) return;
+        const clean = speakableText(text);
+        if (!clean) return;
+        window.speechSynthesis.cancel();
+        const voice = pickVoice();
+        const u = new window.SpeechSynthesisUtterance(clean);
+        u.lang = 'id-ID';
+        if (voice) u.voice = voice;
+        u.rate = 0.98;
+        u.pitch = 1;
+        u.onend = stopSpeaking;
+        u.onerror = stopSpeaking;
+        window.speechSynthesis.speak(u);
+        if (botTts) {
+            botTts.textContent = '⏹';
+            botTts.title = 'Hentikan';
+        }
+    }
+
+    function showTts(on) {
+        if (!botTts) return;
+        const visible = !!on && canSpeak && !!lastBotText;
+        botTts.classList.toggle('hidden', !visible);
+        botTts.classList.toggle('flex', visible);
+        botTts.classList.toggle('opacity-0', !visible);
+        botTts.classList.toggle('scale-0', !visible);
+        botTts.classList.toggle('opacity-100', visible);
+        botTts.classList.toggle('scale-100', visible);
+    }
 
     // Show input, send, and cancel when start button is clicked
     botStart.addEventListener('click', function() {
@@ -34,7 +109,10 @@ document.addEventListener('DOMContentLoaded', function() {
             botCancel.classList.remove('opacity-0', 'scale-0');
             botCancel.classList.add('opacity-100', 'scale-100');
         }, 50);
-        
+
+        // tombol bacakan muncul begitu ada jawaban bot
+        showTts(true);
+
         // Focus on input after animation
         setTimeout(() => {
             botInput.focus();
@@ -50,6 +128,8 @@ document.addEventListener('DOMContentLoaded', function() {
         botSend.classList.add('opacity-0', 'scale-0');
         botCancel.classList.remove('opacity-100', 'scale-100');
         botCancel.classList.add('opacity-0', 'scale-0');
+        stopSpeaking();
+        showTts(false);
         
         // Wait for animation, then hide buttons
         setTimeout(() => {
@@ -74,10 +154,22 @@ document.addEventListener('DOMContentLoaded', function() {
         botInput.value = '';
     });
 
+    // Tombol bacakan: sekali klik baca jawaban bot terakhir, klik lagi berhenti
+    if (botTts) {
+        botTts.addEventListener('click', function() {
+            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+                stopSpeaking();
+                return;
+            }
+            speak(lastBotText);
+        });
+    }
+
     // Send button functionality (you can add your logic here)
     botSend.addEventListener('click', function() {
         const message = botInput.value.trim();
         if (message) {
+            if (canSpeak) window.speechSynthesis.cancel();   // jangan tumpang tindih suara
             console.log('Message sent:', message);
             
             // Add user message to chat (left side)
@@ -145,6 +237,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // Function to add bot response (right side)
     // extra.draft: text for a "send on WhatsApp" link; extra.suggestions: follow-up questions
     function addBotMessage(text, extra = {}) {
+        lastBotText = typeof text === 'string' ? text : '';
+        if (lastBotText) showTts(true);
         const messageEl = document.createElement('div');
         messageEl.className = 'flex justify-end w-full opacity-0 transition-all duration-300';
         messageEl.innerHTML = `
