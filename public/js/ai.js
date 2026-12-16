@@ -329,6 +329,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let ttsPlayer = null;
     let idVoice = null;
     let lastSpoken = '';
+    let speaking = false;
     const voiceHistory = [];
 
     function setOrbStatus(text) {
@@ -358,11 +359,10 @@ document.addEventListener('DOMContentLoaded', function() {
             ttsPlayer = new Audio();
             ttsPlayer.preload = 'auto';
             ttsPlayer.addEventListener('ended', function () {
-                if (voiceMode && !document.hidden) {
-                    setTimeout(function () { if (voiceMode) listen(); }, 500);
-                } else {
-                    setOrbMode('idle');
-                }
+                speaking = false;
+                // tidak auto-mendengar: iOS menolak SpeechRecognition tanpa gesture baru,
+                // dan mikrofon yang menyala terus menangkap noise. Balik idle, tap = bicara lagi.
+                setOrbMode('idle');
             });
         }
         return ttsPlayer;
@@ -410,7 +410,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (voice) u.voice = voice;
         u.rate = 0.98;
         u.pitch = 1;
-        u.onend = function () { if (voiceMode) listen(); else setOrbMode('idle'); };
+        u.onend = function () { setOrbMode('idle'); };
         u.onerror = function () { setOrbMode('idle'); };
         window.speechSynthesis.speak(u);
     }
@@ -418,12 +418,13 @@ document.addEventListener('DOMContentLoaded', function() {
     function speak(text) {
         const clean = speakableText(text);
         lastSpoken = clean.toLowerCase();
-        if (!clean) { if (voiceMode) listen(); return; }
-        setOrbMode('speaking');
+        if (!clean) { setOrbMode('idle'); return; }
+        setOrbMode('thinking');          // kuning selama audio belum benar-benar diputar
         setOrbStatus('Berbicara…');
         const a = player();
         try { a.pause(); } catch (e) { /* ignore */ }
         a.src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
+        a.onplaying = function () { speaking = true; setOrbMode('speaking'); };   // hijau = suara sudah keluar
         a.onerror = function () { speakOnDevice(clean); };
         const started = a.play();
         if (started && typeof started.catch === 'function') {
@@ -435,12 +436,13 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function stopSpeaking() {
+        speaking = false;
         if (ttsPlayer) { try { ttsPlayer.pause(); } catch (e) { /* ignore */ } }
         if (canSpeak) window.speechSynthesis.cancel();
     }
 
     function isTalking() {
-        return (ttsPlayer && !ttsPlayer.paused) || (canSpeak && window.speechSynthesis.speaking);
+        return speaking || (canSpeak && window.speechSynthesis.speaking);
     }
 
     let listenTimer = null;
@@ -574,8 +576,16 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Satu-satunya kontrol: tap orb = mulai sesi, tap lagi = tutup sesi
     function orbTap() {
-        if (voiceMode || (orb && !orb.hidden)) {
-            exitAudio();
+        if (orb && !orb.hidden) {
+            // tap saat mendengar = tutup sesi; tap saat diam atau saat dia menjawab
+            // = giliran bicara berikutnya (jawaban lama dipotong)
+            if (listening) {
+                exitAudio();
+                return;
+            }
+            stopSpeaking();
+            voiceMode = true;
+            listen();
             return;
         }
         unlockAudio();
