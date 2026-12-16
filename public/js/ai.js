@@ -272,8 +272,12 @@ document.addEventListener('DOMContentLoaded', function () {
             setMic(false);
             if (err === 'not-allowed' || err === 'service-not-allowed') {
                 voiceMode = false;
-                addBotMessage('Izin mikrofonnya ditolak. Aktifkan mikrofon untuk situs ini di pengaturan Safari, lalu tekan 🎤 lagi.');
-                setStatus('Mikrofon diblokir', false);
+                if (orb && !orb.hidden) {
+                    setStatus('Izin mikrofon ditolak — tekan ✕', false);
+                } else {
+                    addBotMessage('Izin mikrofonnya ditolak. Aktifkan mikrofon untuk situs ini di pengaturan Safari, lalu tekan 🎤 lagi.');
+                    setStatus('Mikrofon diblokir', false);
+                }
             } else if (err === 'no-speech') {
                 setStatus(voiceMode ? 'Tidak ada suara — tekan 🎤' : 'Siap membantu', false);
             } else {
