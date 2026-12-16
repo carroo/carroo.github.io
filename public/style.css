@@ -392,6 +392,10 @@ footer { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--li
   background: linear-gradient(135deg, hsl(var(--h) 95% 58%), hsl(calc(var(--h) + 45) 92% 56%));
   color: var(--on-acc); border-color: transparent;
 }
+.ai-mic .stop-icon { display: none; }
+.ai-mic.listening .mic-icon { display: none; }
+.ai-mic.listening .stop-icon { display: block; }
+.ai-mic svg, .ai-send svg { display: block; }
 .ai-mic.listening {
   background: #ef4444; border-color: #ef4444; color: #fff;
   animation: aiPulse 1.3s infinite;
