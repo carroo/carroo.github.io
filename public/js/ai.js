@@ -491,42 +491,44 @@ document.addEventListener('DOMContentLoaded', function() {
                 setOrbMode('done');
                 return;
             }
-            if (!heardOnce) retryListen();
+            if (!heardOnce) giveUp();
         };
 
         r.onend = function () {
             listening = false;
             clearTimeout(listenTimer);
             if (heardOnce || voiceBusy || timedOut) return;
-            // iOS kerap mengakhiri sesi di detik pertama tanpa hasil: coba sekali-dua kali
-            retryListen();
+            // iOS memutus sesi tanpa hasil: biar user tap lagi (gesture baru)
+            giveUp();
         };
 
         return r;
     }
 
-    function retryListen() {
-        if (!voiceMode || heardOnce || timedOut || retryCount >= 2) {
-            setOrbMode('done');
-            return;
-        }
-        retryCount += 1;
-        setTimeout(function () { if (voiceMode && !heardOnce) startRecog(); }, 250);
+    // Tidak ada retry lewat setTimeout: Safari menganggap start() di luar gesture
+    // sebagai pelanggaran izin, jadi percobaan ulang harus tetap di dalam tap user.
+    function giveUp() {
+        setOrbMode('done');
     }
 
     function startRecog() {
         clearTimeout(listenTimer);
         recog = buildRecog();
-        if (!recog) { setOrbMode('done'); return; }
-        listening = true;
+        if (!recog) { giveUp(); return; }
         setOrbMode('listening');
+        // dua percobaan, keduanya sinkron di dalam gesture yang sama (syarat iOS)
+        let started = false;
         try {
             recog.start();
+            started = true;
         } catch (e) {
-            listening = false;
-            retryListen();
-            return;
+            console.warn('start() pertama gagal:', e && e.name);
+            try { recog = buildRecog(); recog.start(); started = true; } catch (err) {
+                console.warn('start() kedua gagal:', err && err.name);
+            }
         }
+        if (!started) { listening = false; giveUp(); return; }
+        listening = true;
         listenTimer = setTimeout(function () {
             timedOut = true;
             if (listening) { try { recog.stop(); } catch (err) { /* ignore */ } }
@@ -534,8 +536,9 @@ document.addEventListener('DOMContentLoaded', function() {
         }, 9000);
     }
 
-    function listen() {
-        if (!SR || voiceBusy) return;
+    function listen(force) {
+        if (!SR) return;
+        if (voiceBusy && !force) return;      // tap user tidak boleh diblokir request yang macet
         stopSpeaking();
         heardOnce = false;
         retryCount = 0;
@@ -552,6 +555,8 @@ document.addEventListener('DOMContentLoaded', function() {
     async function sendVoice(text) {
         if (voiceBusy) return;
         voiceBusy = true;
+        // pengaman: kalau jaringan macet, jangan biarkan tombol terkunci selamanya
+        setTimeout(function () { voiceBusy = false; }, 20000);
         stopListening();
         setOrbMode('thinking');
         setOrbStatus('Mencari jawaban…');
@@ -598,7 +603,7 @@ document.addEventListener('DOMContentLoaded', function() {
         orb.hidden = false;
         setOrbMode('listening');
         setOrbStatus('Mendengarkan…');
-        setTimeout(listen, 120);
+        listen();
     }
 
     function exitAudio() {
@@ -621,7 +626,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             stopSpeaking();
             voiceMode = true;
-            listen();
+            listen(true);
             return;
         }
         unlockAudio();
