@@ -270,7 +270,7 @@ footer { margin-top: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--li
 
 #bot_field { z-index: 60; pointer-events: none; }
 #bot_field > *, #bot_field button, #bot_field input { pointer-events: auto; }
-#bot_input { background: var(--surface); color: var(--ink); border-color: var(--acc); }
+#bot_input { background: var(--surface); color: var(--ink); border-color: var(--acc); font-size: 16px; } /* 16px avoids the iOS Safari focus zoom on a 14px field */
 #bot_input::placeholder { color: var(--mute); }
 
 @media (max-width: 800px) {
