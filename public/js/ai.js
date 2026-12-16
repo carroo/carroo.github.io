@@ -5,30 +5,56 @@ document.addEventListener('DOMContentLoaded', function() {
     const botSend = document.getElementById('bot_send');
     const botCancel = document.getElementById('bot_cancel');
     const botTts = document.getElementById('bot_tts');
+    const botMic = document.getElementById('bot_mic');
     const chatContainer = document.getElementById('chat_container');
 
-    // ---- Text to speech (Bahasa Indonesia) ----------------------------------
-    // OpenRouter menolak pemakaian model audio sebagai TTS (403 ToS), jadi suara
-    // dibuat di perangkat lewat Web Speech API: gratis, tanpa key, dan di iPhone
-    // memakai voice Indonesia bawaan sistem. Bila browser tak mendukung, tombol
-    // disembunyikan dan widget tetap berjalan seperti biasa.
-    const canSpeak = 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+    // ---- Suara: jawaban dibacakan + input mikrofon --------------------------
+    // Jawaban bot dibacakan oleh public/tts.php (model TTS di OpenRouter, voice pria
+    // muda Indonesia). Kalau endpoint gagal, jatuh ke voice Indonesia di perangkat.
+    // iOS memblokir audio yang play()-nya tidak sinkron dengan gesture, jadi satu
+    // elemen audio dipakai ulang dan di-"unlock" tiap tap user (lihat unlockAudio).
     const TTS_URL = 'https://carroo.my.id/public/tts.php';
+    const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+    const canSpeak = 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     let lastBotText = '';
     let idVoice = null;
-    let ttsAudio = null;      // <audio> (Qwen TTS dari server) yang sedang diputar
+    let ttsPlayer = null;     // satu elemen audio, dipakai ulang terus
+    let autoSpeak = false;    // jawaban berikutnya dibacakan otomatis (mode ngomong)
+    let recog = null;
+    let listening = false;
+
+    function player() {
+        if (!ttsPlayer) {
+            ttsPlayer = new Audio();
+            ttsPlayer.preload = 'auto';
+            ttsPlayer.addEventListener('ended', stopSpeaking);
+        }
+        return ttsPlayer;
+    }
+
+    // Dipanggil di dalam gesture tap: menandai elemen audio boleh diputar belakangan
+    // (tanpa ini Safari menolak play() setelah menunggu jawaban bot / jaringan).
+    function unlockAudio() {
+        const a = player();
+        if (a.dataset.unlocked === '1') return;
+        try {
+            a.src = SILENT_WAV;
+            const p = a.play();
+            if (p && p.catch) p.catch(() => {});
+            a.dataset.unlocked = '1';
+        } catch (e) { /* biarkan, play() nanti masih mungkin jalan */ }
+    }
 
     function pickVoice() {
         if (!canSpeak) return null;
         const voices = window.speechSynthesis.getVoices() || [];
-        // id-ID / id_ID; kalau tidak ada, biarkan lang id-ID memilih sendiri.
         idVoice = voices.find(v => /^id[-_]?/i.test(v.lang) && v.localService) ||
                   voices.find(v => /^id[-_]?/i.test(v.lang)) || idVoice;
         return idVoice;
     }
     if (canSpeak) {
         pickVoice();
-        // daftar voice di iOS/Chrome baru terisi setelah event ini
         window.speechSynthesis.addEventListener('voiceschanged', pickVoice);
     }
 
@@ -41,24 +67,25 @@ document.addEventListener('DOMContentLoaded', function() {
             .trim();
     }
 
+    function setTtsIdle(title) {
+        if (!botTts) return;
+        botTts.textContent = '\ud83d\udd0a';
+        botTts.title = title || 'Bacakan jawaban terakhir';
+    }
+
     function stopSpeaking() {
-        if (ttsAudio) {
-            try { ttsAudio.pause(); } catch (e) { /* sudah berhenti */ }
-            try { if (ttsAudio.dataset.objectUrl) URL.revokeObjectURL(ttsAudio.dataset.objectUrl); } catch (e) { /* ignore */ }
-            ttsAudio = null;
+        if (ttsPlayer) {
+            try { ttsPlayer.pause(); } catch (e) { /* sudah berhenti */ }
         }
         if (canSpeak) window.speechSynthesis.cancel();
-        if (botTts) {
-            botTts.textContent = '\ud83d\udd0a';
-            botTts.title = 'Bacakan jawaban terakhir';
-        }
+        setTtsIdle();
     }
 
     function isSpeaking() {
-        return (ttsAudio && !ttsAudio.paused) || (canSpeak && window.speechSynthesis.speaking);
+        return (ttsPlayer && !ttsPlayer.paused) || (canSpeak && window.speechSynthesis.speaking);
     }
 
-    // Cadangan bila endpoint suara tidak tersedia: pakai voice Indonesia di perangkat.
+    // Cadangan bila endpoint suara tidak tersedia: voice Indonesia di perangkat.
     function speakOnDevice(clean) {
         if (!canSpeak) return;
         window.speechSynthesis.cancel();
@@ -77,36 +104,30 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    // Suara dari server: Qwen-Audio TTS Flash (voice Indonesia "embun") lewat
-    // public/tts.php, jadi suaranya sama di semua perangkat. Elemen audio dibuat dan
-    // di-play SINKRON di dalam gesture tap — Safari memblokir play() sesudah await,
-    // jadi teks dikirim sebagai query string (?text=…), bukan lewat fetch + blob.
+    // Suara dari server (public/tts.php). Teks lewat query string supaya play()
+    // tetap sinkron di dalam gesture tap.
     function speak(text) {
         const clean = speakableText(text);
         if (!clean) {
-            if (botTts) {
-                botTts.title = 'Belum ada jawaban untuk dibacakan';
-            }
+            setTtsIdle('Belum ada jawaban untuk dibacakan');
             return;
         }
-        stopSpeaking();
-        const src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
-        const audio = new Audio(src);
-        ttsAudio = audio;
-        audio.onended = stopSpeaking;
-        audio.onplaying = () => {
+        const a = player();
+        try { a.pause(); } catch (e) { /* ignore */ }
+        a.src = TTS_URL + '?text=' + encodeURIComponent(clean.slice(0, 480));
+        a.onplaying = () => {
             if (botTts) {
                 botTts.textContent = '\u23f9';
                 botTts.title = 'Hentikan';
             }
         };
-        audio.onerror = () => { stopSpeaking(); speakOnDevice(clean); };
-        const playing = audio.play();
-        if (playing && typeof playing.catch === 'function') {
-            playing.catch((e) => {
+        a.onerror = () => { stopSpeaking(); speakOnDevice(clean); };
+        const started = a.play();
+        if (started && typeof started.catch === 'function') {
+            started.catch((e) => {
                 console.warn('TTS server tidak bisa diputar:', e && e.name);
                 stopSpeaking();
-                speakOnDevice(clean);   // cadangan: voice Indonesia di perangkat
+                speakOnDevice(clean);
             });
         }
         if (botTts) {
@@ -127,6 +148,49 @@ document.addEventListener('DOMContentLoaded', function() {
         botTts.classList.toggle('opacity-100', visible);
         botTts.classList.toggle('scale-100', visible);
         botTts.style.opacity = visible && !lastBotText ? '.8' : '';
+    }
+
+    // ---- mikrofon (ngomong langsung, bukan ngetik) --------------------------
+    function setMic(on) {
+        listening = on;
+        if (!botMic) return;
+        botMic.textContent = on ? '\u23f9' : '\ud83c\udfa4';
+        botMic.title = on ? 'Berhenti merekam' : 'Bicara (Bahasa Indonesia)';
+        botMic.classList.toggle('animate-pulse', on);
+    }
+
+    function startListening() {
+        if (!SR) return;
+        unlockAudio();            // sekaligus izinkan jawaban dibacakan otomatis
+        autoSpeak = true;
+        stopSpeaking();
+        try { recog = new SR(); } catch (e) { console.warn('Mikrofon tidak bisa dimulai:', e); return; }
+        recog.lang = 'id-ID';
+        recog.interimResults = false;
+        recog.continuous = false;
+        recog.maxAlternatives = 1;
+        recog.onresult = (ev) => {
+            const said = String(ev.results[0][0].transcript || '').trim();
+            if (!said) return;
+            botInput.value = said;
+            botSend.click();
+        };
+        recog.onerror = (ev) => {
+            console.warn('Mikrofon:', ev && ev.error);
+            setMic(false);
+            if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
+                autoSpeak = false;
+                addBotMessage('Izin mikrofonnya ditolak. Aktifkan mikrofon untuk situs ini di pengaturan Safari, lalu coba lagi.');
+            }
+        };
+        recog.onend = () => setMic(false);
+        setMic(true);
+        try { recog.start(); } catch (e) { setMic(false); }
+    }
+
+    function stopListening() {
+        try { if (recog) recog.stop(); } catch (e) { /* sudah berhenti */ }
+        setMic(false);
     }
 
     // Show input, send, and cancel when start button is clicked
@@ -158,8 +222,16 @@ document.addEventListener('DOMContentLoaded', function() {
             botCancel.classList.add('opacity-100', 'scale-100');
         }, 50);
 
-        // tombol bacakan muncul begitu ada jawaban bot
+        // tombol bacakan + mikrofon ikut muncul selama kolom chat terbuka
         showTts(true);
+        if (botMic && SR) {
+            botMic.classList.remove('hidden');
+            setTimeout(() => {
+                botMic.classList.add('flex');
+                botMic.classList.remove('opacity-0', 'scale-0');
+                botMic.classList.add('opacity-100', 'scale-100');
+            }, 50);
+        }
 
         // Focus on input after animation
         setTimeout(() => {
@@ -176,8 +248,14 @@ document.addEventListener('DOMContentLoaded', function() {
         botSend.classList.add('opacity-0', 'scale-0');
         botCancel.classList.remove('opacity-100', 'scale-100');
         botCancel.classList.add('opacity-0', 'scale-0');
+        stopListening();
+        autoSpeak = false;
         stopSpeaking();
         showTts(false);
+        if (botMic) {
+            botMic.classList.remove('opacity-100', 'scale-100');
+            botMic.classList.add('opacity-0', 'scale-0');
+        }
         
         // Wait for animation, then hide buttons
         setTimeout(() => {
@@ -187,6 +265,7 @@ document.addEventListener('DOMContentLoaded', function() {
             botSend.classList.remove('flex');
             botCancel.classList.add('hidden');
             botCancel.classList.remove('flex');
+            if (botMic) { botMic.classList.add('hidden'); botMic.classList.remove('flex'); }
             
             // Show start button
             botStart.classList.remove('hidden');
@@ -205,6 +284,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Tombol bacakan: sekali klik baca jawaban bot terakhir, klik lagi berhenti
     if (botTts) {
         botTts.addEventListener('click', function() {
+            unlockAudio();
             if (isSpeaking()) {
                 stopSpeaking();
                 return;
@@ -213,10 +293,26 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    // Tombol mikrofon: ngomong langsung, jawabannya otomatis dibacakan
+    if (botMic) {
+        if (!SR) {
+            botMic.classList.add('hidden');
+        } else {
+            botMic.addEventListener('click', function() {
+                if (listening) {
+                    stopListening();
+                } else {
+                    startListening();
+                }
+            });
+        }
+    }
+
     // Send button functionality (you can add your logic here)
     botSend.addEventListener('click', function() {
         const message = botInput.value.trim();
         if (message) {
+            unlockAudio();
             if (canSpeak) window.speechSynthesis.cancel();   // jangan tumpang tindih suara
             console.log('Message sent:', message);
             
@@ -412,6 +508,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 draft: action.name === 'draftContact' ? args.text : '',
                 suggestions: data.suggestions,
             });
+
+            // mode ngomong: jawaban langsung dibacakan
+            if (autoSpeak) {
+                autoSpeak = false;
+                speak(data.message);
+            }
 
             // a site action that fails must not turn a good answer into an error bubble
             try {
