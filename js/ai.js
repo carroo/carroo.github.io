@@ -218,7 +218,7 @@ document.addEventListener('DOMContentLoaded', function() {
             formData.append('message', message);
             
             // Carroo AI: PHP one-shot endpoint on this site (no history kept server-side).
-            const response = await fetch('https://carroo.my.id/public/chat.php', {
+            const response = await fetch('https://carroo.my.id/chat.php', {
                 method: 'POST',
                 body: formData
             });
