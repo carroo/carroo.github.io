@@ -209,16 +209,18 @@ document.addEventListener('DOMContentLoaded', function() {
     const undoStack = [];   // tiap entri = fungsi yang mengembalikan keadaan sebelumnya
 
     function findOne(selector) {
-        const root = document.querySelector('main') || document.body;
         let nodes = [];
-        try { nodes = root.querySelectorAll(String(selector || '')); } catch (e) { return null; }
-        return nodes.length === 1 ? nodes[0] : null;   // hanya selector yang tepat satu elemen
+        try { nodes = document.body.querySelectorAll(String(selector || '')); } catch (e) { return null; }
+        if (nodes.length !== 1) return null;           // hanya selector yang tepat satu elemen
+        const el = nodes[0];
+        if (el === document.body || el === document.documentElement) return null;
+        if (el.closest('#bot_field')) return null;     // jangan sentuh widget chat itu sendiri
+        return el;
     }
 
     function sanitizeHtml(html) {
         return String(html)
             .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-            .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
             .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
             .replace(/javascript:/gi, '');
     }
@@ -226,7 +228,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Ganti elemen itu sendiri (outerHTML). html kosong = hapus elemennya.
     function applySetOuterHTML(selector, html) {
         const el = findOne(selector);
-        if (!el || el === document.querySelector('main')) return 'Elemen "' + selector + '" tidak bisa diganti.';
+        if (!el) return 'Elemen "' + selector + '" tidak bisa diganti.';
         const parent = el.parentNode;
         if (!parent) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
         const marker = document.createComment('undo');
@@ -244,18 +246,17 @@ document.addEventListener('DOMContentLoaded', function() {
         return '';
     }
 
-    // Ubah satu atribut elemen (src/alt/href/title/class) tanpa menyentuh isinya.
-    const ATTR_OK = ['src', 'alt', 'href', 'title', 'class'];
-    const IMAGE_OK = /^(catur\.png|navicon\.jpeg|porto\/[A-Za-z0-9._-]+)$/;
-
+    // Atribut apa pun boleh diubah (src, href, class, style, width, id, data-* …),
+    // kecuali handler event (onclick=…) yang akan menjalankan kode.
     function applySetAttr(selector, name, value) {
         const el = findOne(selector);
         if (!el) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
-        const attr = String(name || '').toLowerCase();
-        if (ATTR_OK.indexOf(attr) === -1) return 'Atribut "' + name + '" tidak diizinkan.';
+        const attr = String(name || '').trim().toLowerCase();
+        if (!/^[a-z][a-z0-9:-]*$/.test(attr) || /^on/.test(attr) || attr === 'srcdoc') {
+            return 'Atribut "' + name + '" tidak diizinkan.';
+        }
         const val = String(value == null ? '' : value);
-        if (attr === 'href' && /^\s*(javascript|data):/i.test(val)) return 'URL itu tidak diizinkan.';
-        if (attr === 'src' && !IMAGE_OK.test(val)) return 'File gambar "' + val + '" tidak tersedia di situs.';
+        if (/^\s*(javascript|vbscript):/i.test(val)) return 'URL itu tidak diizinkan.';
 
         const before = el.getAttribute(attr);
         undoStack.push(function () {
