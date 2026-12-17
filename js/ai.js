@@ -206,7 +206,14 @@ document.addEventListener('DOMContentLoaded', function() {
     // (js/app.js) checks every argument against the real page before acting.
     // Perubahan konten: model minta HTML dulu (needHTML), lalu membalas setHTML
     // {selector, html}. Semua hanya di browser — tidak ada yang ditulis ke server.
-    const htmlUndo = [];
+    const undoStack = [];   // tiap entri = fungsi yang mengembalikan keadaan sebelumnya
+
+    function findOne(selector) {
+        const root = document.querySelector('main') || document.body;
+        let nodes = [];
+        try { nodes = root.querySelectorAll(String(selector || '')); } catch (e) { return null; }
+        return nodes.length === 1 ? nodes[0] : null;   // hanya selector yang tepat satu elemen
+    }
 
     function sanitizeHtml(html) {
         return String(html)
@@ -217,19 +224,55 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function applySetHTML(selector, html) {
-        const root = document.querySelector('main') || document.body;
-        let target = null;
-        try { target = root.querySelector(String(selector || '')); } catch (e) { target = null; }
-        if (!target) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
-        htmlUndo.push({ el: target, before: target.innerHTML });
-        target.innerHTML = sanitizeHtml(html);
+        const el = findOne(selector);
+        if (!el) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
+        const before = el.innerHTML;
+        undoStack.push(() => { el.innerHTML = before; });
+        el.innerHTML = sanitizeHtml(html);
+        return '';
+    }
+
+    function applySetText(selector, text) {
+        const el = findOne(selector);
+        if (!el) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
+        const before = el.textContent;
+        undoStack.push(() => { el.textContent = before; });
+        el.textContent = String(text);
+        return '';
+    }
+
+    // Hanya file gambar yang memang ada di situs; mencegah AI menyisipkan URL luar.
+    const IMAGE_OK = /^(catur\.png|navicon\.jpeg|porto\/[A-Za-z0-9._-]+)$/;
+
+    function applySetImage(selector, src) {
+        const el = findOne(selector);
+        if (!el || el.tagName !== 'IMG') return 'Gambar "' + selector + '" tidak ditemukan.';
+        if (!IMAGE_OK.test(String(src || ''))) return 'File gambar "' + src + '" tidak tersedia di situs.';
+        const before = el.getAttribute('src');
+        undoStack.push(() => { el.setAttribute('src', before || ''); });
+        el.setAttribute('src', src);
+        return '';
+    }
+
+    function applyRemove(selector) {
+        const el = findOne(selector);
+        const main = document.querySelector('main');
+        if (!el || el === main || el === document.body) return 'Elemen "' + selector + '" tidak bisa dihapus.';
+        const parent = el.parentNode;
+        if (!parent) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
+        const marker = document.createComment('undo');
+        parent.insertBefore(marker, el);
+        parent.removeChild(el);
+        undoStack.push(() => {
+            if (marker.parentNode) { marker.parentNode.insertBefore(el, marker); marker.remove(); }
+        });
         return '';
     }
 
     function undoHTML() {
-        const last = htmlUndo.pop();
-        if (!last || !last.el || !last.el.isConnected) return 'Tidak ada perubahan yang bisa dibatalkan.';
-        last.el.innerHTML = last.before;
+        const fn = undoStack.pop();
+        if (!fn) return 'Tidak ada perubahan yang bisa dibatalkan.';
+        fn();
         return '';
     }
 
@@ -239,6 +282,9 @@ document.addEventListener('DOMContentLoaded', function() {
         setTheme: (args) => window.site.theme(args.mode),
         startGame: () => window.site.game(),
         needHTML: () => '',                 // ditangani fetchBotResponse: kirim HTML <main>
+        setText: (args) => applySetText(args.selector, args.text),
+        setImage: (args) => applySetImage(args.selector, args.src),
+        removeElement: (args) => applyRemove(args.selector),
         setHTML: (args) => applySetHTML(args.selector, args.html),
         undoHTML: () => undoHTML(),
     };
@@ -335,8 +381,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     const editAction = edit.action || {};
                     const editArgs = editAction.args || {};
                     addBotMessage(edit.message, { suggestions: edit.suggestions });
-                    if (editAction.name === 'setHTML') {
-                        const problem = applySetHTML(editArgs.selector || '', editArgs.html || '');
+                    if (editAction.name && Object.prototype.hasOwnProperty.call(ACTIONS, editAction.name)) {
+                        const problem = ACTIONS[editAction.name](editArgs);
                         if (problem) addBotMessage(problem);
                     }
                 } catch (e) {
