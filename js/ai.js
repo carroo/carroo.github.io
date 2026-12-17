@@ -232,43 +232,6 @@ document.addEventListener('DOMContentLoaded', function() {
         return '';
     }
 
-    function applySetText(selector, text) {
-        const el = findOne(selector);
-        if (!el) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
-        const before = el.textContent;
-        undoStack.push(() => { el.textContent = before; });
-        el.textContent = String(text);
-        return '';
-    }
-
-    // Hanya file gambar yang memang ada di situs; mencegah AI menyisipkan URL luar.
-    const IMAGE_OK = /^(catur\.png|navicon\.jpeg|porto\/[A-Za-z0-9._-]+)$/;
-
-    function applySetImage(selector, src) {
-        const el = findOne(selector);
-        if (!el || el.tagName !== 'IMG') return 'Gambar "' + selector + '" tidak ditemukan.';
-        if (!IMAGE_OK.test(String(src || ''))) return 'File gambar "' + src + '" tidak tersedia di situs.';
-        const before = el.getAttribute('src');
-        undoStack.push(() => { el.setAttribute('src', before || ''); });
-        el.setAttribute('src', src);
-        return '';
-    }
-
-    function applyRemove(selector) {
-        const el = findOne(selector);
-        const main = document.querySelector('main');
-        if (!el || el === main || el === document.body) return 'Elemen "' + selector + '" tidak bisa dihapus.';
-        const parent = el.parentNode;
-        if (!parent) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
-        const marker = document.createComment('undo');
-        parent.insertBefore(marker, el);
-        parent.removeChild(el);
-        undoStack.push(() => {
-            if (marker.parentNode) { marker.parentNode.insertBefore(el, marker); marker.remove(); }
-        });
-        return '';
-    }
-
     function undoHTML() {
         const fn = undoStack.pop();
         if (!fn) return 'Tidak ada perubahan yang bisa dibatalkan.';
@@ -282,9 +245,6 @@ document.addEventListener('DOMContentLoaded', function() {
         setTheme: (args) => window.site.theme(args.mode),
         startGame: () => window.site.game(),
         needHTML: () => '',                 // ditangani fetchBotResponse: kirim HTML <main>
-        setText: (args) => applySetText(args.selector, args.text),
-        setImage: (args) => applySetImage(args.selector, args.src),
-        removeElement: (args) => applyRemove(args.selector),
         setHTML: (args) => applySetHTML(args.selector, args.html),
         undoHTML: () => undoHTML(),
     };
