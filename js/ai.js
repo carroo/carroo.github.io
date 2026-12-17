@@ -204,11 +204,43 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // What the assistant may do on the page. Only these names ever run, and window.site
     // (js/app.js) checks every argument against the real page before acting.
+    // Perubahan konten: model minta HTML dulu (needHTML), lalu membalas setHTML
+    // {selector, html}. Semua hanya di browser — tidak ada yang ditulis ke server.
+    const htmlUndo = [];
+
+    function sanitizeHtml(html) {
+        return String(html)
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+            .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+            .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+            .replace(/javascript:/gi, '');
+    }
+
+    function applySetHTML(selector, html) {
+        const root = document.querySelector('main') || document.body;
+        let target = null;
+        try { target = root.querySelector(String(selector || '')); } catch (e) { target = null; }
+        if (!target) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
+        htmlUndo.push({ el: target, before: target.innerHTML });
+        target.innerHTML = sanitizeHtml(html);
+        return '';
+    }
+
+    function undoHTML() {
+        const last = htmlUndo.pop();
+        if (!last || !last.el || !last.el.isConnected) return 'Tidak ada perubahan yang bisa dibatalkan.';
+        last.el.innerHTML = last.before;
+        return '';
+    }
+
     const ACTIONS = {
         goTo: (args) => window.site.go(args.section),
         showProject: (args) => window.site.project(args.title),
         setTheme: (args) => window.site.theme(args.mode),
         startGame: () => window.site.game(),
+        needHTML: () => '',                 // ditangani fetchBotResponse: kirim HTML <main>
+        setHTML: (args) => applySetHTML(args.selector, args.html),
+        undoHTML: () => undoHTML(),
     };
 
     // Function to get response from Carroo API
@@ -239,6 +271,20 @@ document.addEventListener('DOMContentLoaded', function() {
             console.error('Carroo API Error:', error);
             throw error;
         }
+    }
+    
+    // Permintaan kedua (mode=edit): kirim HTML <main> supaya model bisa memilih selector.
+    async function requestEdit(message) {
+        const main = document.querySelector('main') || document.body;
+        const formData = new FormData();
+        formData.append('message', message);
+        formData.append('mode', 'edit');
+        formData.append('html', main.outerHTML.slice(0, 200000));
+        const response = await fetch('https://carroo.my.id/chat.php', { method: 'POST', body: formData });
+        if (!response.ok) throw new Error('API request failed');
+        const data = await response.json();
+        if (!data.success) throw new Error(data.message || 'Failed to edit');
+        return data;
     }
     
     // Function to fetch bot response from API
@@ -273,6 +319,33 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (Object.prototype.hasOwnProperty.call(ACTIONS, action.name)) ACTIONS[action.name](args);
             } catch (e) {
                 console.error('Chat action failed:', e);
+            }
+
+            // "Ubah konten": model minta HTML <main>, lalu mengembalikan selector + HTML baru.
+            if (action.name === 'needHTML') {
+                const waitEl = document.createElement('div');
+                waitEl.className = 'flex justify-end w-full';
+                waitEl.innerHTML = '<div class="bg-primary text-white px-4 py-2 rounded-lg shadow-lg font-secondary text-sm max-w-xs">' +
+                    '🛠 Mengubah tampilan...</div>';
+                chatContainer.appendChild(waitEl);
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+                try {
+                    const edit = await requestEdit(message);
+                    chatContainer.removeChild(waitEl);
+                    const editAction = edit.action || {};
+                    const editArgs = editAction.args || {};
+                    addBotMessage(edit.message, { suggestions: edit.suggestions });
+                    if (editAction.name === 'setHTML') {
+                        const problem = applySetHTML(editArgs.selector || '', editArgs.html || '');
+                        if (problem) addBotMessage(problem);
+                    }
+                } catch (e) {
+                    console.error('Edit failed:', e);
+                    if (waitEl.parentNode) chatContainer.removeChild(waitEl);
+                    addBotMessage(e && e.message && e.message !== 'API request failed'
+                        ? e.message
+                        : 'Maaf, aku gagal mengubah halaman. Coba lagi ya.');
+                }
             }
             
         } catch (error) {
