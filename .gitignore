@@ -6,3 +6,4 @@ node_modules/
 # endpoint chat: hanya ada di server (GitHub Pages tidak menjalankan PHP
 # dan akan menyajikan source-nya sebagai teks)
 /public/chat.php
+/public/tts.php
