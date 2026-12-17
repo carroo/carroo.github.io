@@ -204,8 +204,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // What the assistant may do on the page. Only these names ever run, and window.site
     // (js/app.js) checks every argument against the real page before acting.
-    // Perubahan konten: model minta HTML dulu (needHTML), lalu membalas setHTML
-    // {selector, html}. Semua hanya di browser — tidak ada yang ditulis ke server.
+    // Perubahan konten: model minta HTML dulu (needHTML), lalu membalas setOuterHTML
+    // {selector, html} atau setAttr {selector, name, value}. Semua hanya di browser — tidak ada yang ditulis ke server.
     const undoStack = [];   // tiap entri = fungsi yang mengembalikan keadaan sebelumnya
 
     function findOne(selector) {
@@ -223,12 +223,46 @@ document.addEventListener('DOMContentLoaded', function() {
             .replace(/javascript:/gi, '');
     }
 
-    function applySetHTML(selector, html) {
+    // Ganti elemen itu sendiri (outerHTML). html kosong = hapus elemennya.
+    function applySetOuterHTML(selector, html) {
+        const el = findOne(selector);
+        if (!el || el === document.querySelector('main')) return 'Elemen "' + selector + '" tidak bisa diganti.';
+        const parent = el.parentNode;
+        if (!parent) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
+        const marker = document.createComment('undo');
+        parent.insertBefore(marker, el);
+
+        const tpl = document.createElement('template');
+        tpl.innerHTML = sanitizeHtml(html);
+        const added = Array.prototype.slice.call(tpl.content.childNodes);
+        parent.replaceChild(tpl.content, el);
+
+        undoStack.push(function () {
+            added.forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+            if (marker.parentNode) marker.parentNode.insertBefore(el, marker);
+        });
+        return '';
+    }
+
+    // Ubah satu atribut elemen (src/alt/href/title/class) tanpa menyentuh isinya.
+    const ATTR_OK = ['src', 'alt', 'href', 'title', 'class'];
+    const IMAGE_OK = /^(catur\.png|navicon\.jpeg|porto\/[A-Za-z0-9._-]+)$/;
+
+    function applySetAttr(selector, name, value) {
         const el = findOne(selector);
         if (!el) return 'Elemen "' + selector + '" tidak ditemukan di halaman.';
-        const before = el.innerHTML;
-        undoStack.push(() => { el.innerHTML = before; });
-        el.innerHTML = sanitizeHtml(html);
+        const attr = String(name || '').toLowerCase();
+        if (ATTR_OK.indexOf(attr) === -1) return 'Atribut "' + name + '" tidak diizinkan.';
+        const val = String(value == null ? '' : value);
+        if (attr === 'href' && /^\s*(javascript|data):/i.test(val)) return 'URL itu tidak diizinkan.';
+        if (attr === 'src' && !IMAGE_OK.test(val)) return 'File gambar "' + val + '" tidak tersedia di situs.';
+
+        const before = el.getAttribute(attr);
+        undoStack.push(function () {
+            if (before === null) el.removeAttribute(attr);
+            else el.setAttribute(attr, before);
+        });
+        el.setAttribute(attr, val);
         return '';
     }
 
@@ -245,7 +279,8 @@ document.addEventListener('DOMContentLoaded', function() {
         setTheme: (args) => window.site.theme(args.mode),
         startGame: () => window.site.game(),
         needHTML: () => '',                 // ditangani fetchBotResponse: kirim HTML <main>
-        setHTML: (args) => applySetHTML(args.selector, args.html),
+        setOuterHTML: (args) => applySetOuterHTML(args.selector, args.html),
+        setAttr: (args) => applySetAttr(args.selector, args.name, args.value),
         undoHTML: () => undoHTML(),
     };
 
