@@ -242,7 +242,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Hanya file gambar yang memang ada di situs; mencegah AI menyisipkan URL luar.
-    const IMAGE_OK = /^(catur\.png|navicon\.jpeg|porto\/[A-Za-z0-9._-]+|photos\/[A-Za-z0-9._-]+)$/;
+    const IMAGE_OK = /^(catur\.png|navicon\.jpeg|porto\/[A-Za-z0-9._-]+)$/;
 
     function applySetImage(selector, src) {
         const el = findOne(selector);
@@ -276,28 +276,6 @@ document.addEventListener('DOMContentLoaded', function() {
         return '';
     }
 
-    // Cari gambar bebas lisensi di Wikimedia Commons lewat /image.php, lalu pasang.
-    function applySearchImage(selector, query) {
-        const el = findOne(selector);
-        if (!el || el.tagName !== 'IMG') return Promise.resolve('Gambar "' + selector + '" tidak ditemukan.');
-        return fetch('https://carroo.my.id/image.php?q=' + encodeURIComponent(query || ''))
-            .then(function (r) { return r.json(); })
-            .then(function (d) {
-                if (!d.success) return d.message || 'Gambar tidak ditemukan.';
-                if (!IMAGE_OK.test(d.src)) return 'Gambar hasil pencarian tidak bisa dipakai.';
-                const before = el.getAttribute('src');
-                undoStack.push(function () {
-                    el.setAttribute('src', before || '');
-                    el.removeAttribute('title');
-                });
-                el.setAttribute('src', d.src);
-                el.setAttribute('alt', d.title || query || '');
-                el.setAttribute('title', [d.title, d.artist, d.license, d.credit].filter(Boolean).join(' · '));
-                return '';
-            })
-            .catch(function () { return 'Pencarian gambar gagal. Coba lagi ya.'; });
-    }
-
     const ACTIONS = {
         goTo: (args) => window.site.go(args.section),
         showProject: (args) => window.site.project(args.title),
@@ -307,7 +285,6 @@ document.addEventListener('DOMContentLoaded', function() {
         setText: (args) => applySetText(args.selector, args.text),
         setImage: (args) => applySetImage(args.selector, args.src),
         removeElement: (args) => applyRemove(args.selector),
-        searchImage: (args) => applySearchImage(args.selector, args.query),
         setHTML: (args) => applySetHTML(args.selector, args.html),
         undoHTML: () => undoHTML(),
     };
@@ -405,8 +382,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     const editArgs = editAction.args || {};
                     addBotMessage(edit.message, { suggestions: edit.suggestions });
                     if (editAction.name && Object.prototype.hasOwnProperty.call(ACTIONS, editAction.name)) {
-                        let problem = ACTIONS[editAction.name](editArgs);
-                        if (problem && typeof problem.then === 'function') problem = await problem;
+                        const problem = ACTIONS[editAction.name](editArgs);
                         if (problem) addBotMessage(problem);
                     }
                 } catch (e) {

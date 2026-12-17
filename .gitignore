@@ -7,7 +7,3 @@ node_modules/
 # dan akan menyajikan source-nya sebagai teks)
 /chat.php
 /tts.php
-
-# pencarian gambar: endpoint + hasil unduhan hanya ada di server
-/image.php
-/photos/
