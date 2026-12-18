@@ -10,3 +10,6 @@ node_modules/
 
 # folder endpoint AI (server-only, seperti chat.php)
 /ai/
+
+# widget lama (dihapus, digantikan ai/main.js)
+/js/ai.js
