@@ -7,3 +7,6 @@ node_modules/
 # dan akan menyajikan source-nya sebagai teks)
 /chat.php
 /tts.php
+
+# folder endpoint AI (server-only, seperti chat.php)
+/ai/
