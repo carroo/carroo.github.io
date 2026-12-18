@@ -8,8 +8,8 @@ node_modules/
 /chat.php
 /tts.php
 
-# folder endpoint AI (server-only, seperti chat.php)
-/ai/
+# endpoint AI: PHP-nya server-only (Pages menyajikannya sebagai teks), tapi client main.js IKUT di repo
+/ai/*.php
 
 # widget lama (dihapus, digantikan ai/main.js)
 /js/ai.js
